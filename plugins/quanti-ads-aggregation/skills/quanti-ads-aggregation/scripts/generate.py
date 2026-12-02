@@ -6,6 +6,9 @@ Same manifest + same sheets = same SQL, byte for byte. The LLM never writes this
     python3 generate.py manifest.json --out DIR
         DIR/procedure.sql   CREATE OR REPLACE PROCEDURE, for create_aggregation_view (run_daily)
         DIR/outputs.json    the `outputs` argument of create_aggregation_view
+    python3 generate.py --rebuild-query
+        prints a read-only SELECT for execute_query: the manifest of the tables in place,
+        as one JSON cell, to change it and regenerate
     python3 generate.py manifest.json --out DIR --preview 2026-11-01 2026-11-30
         DIR/preview.sql     read-only SELECT: totals per connector account over the period,
                             computed exactly like the procedure, for execute_query
@@ -40,7 +43,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import contract as C  # noqa: E402
 
-GENERATOR_VERSION = "0.1.0"
+GENERATOR_VERSION = "0.2.0"  # 0.2.0: llm_agg_rules.origin, llm_agg_manifest.tables (rebuild)
 OPEN_START = "1970-01-01"
 OPEN_END = "9999-12-31"
 T = {name: f"{C.DATASET}.{name}" for name in C.TABLES}
@@ -120,6 +123,59 @@ def validate(manifest: dict, sheets: dict) -> list:
     return sorted(sources, key=lambda s: (s["connector"], s["dataset"]))
 
 
+def canonical(manifest: dict) -> dict:
+    """One form per meaning, so a manifest rebuilt from the warehouse gives the same SQL.
+
+    Open dates are written out, an empty `tables` is no `tables`, and rules are sorted:
+    the tables they are read back from have no row order.
+    """
+    rules = manifest.get("rules") or {}
+
+    def dated(r: dict) -> dict:
+        return dict(r, valid_from=r.get("valid_from") or OPEN_START, valid_to=r.get("valid_to") or OPEN_END)
+
+    def key(r: dict, fields: tuple) -> tuple:
+        return tuple("" if r.get(f) is None else str(r.get(f)) for f in fields)
+
+    sources = []
+    for s in manifest.get("sources") or []:
+        s = dict(s, added_on=s.get("added_on") or OPEN_START)
+        if not s.get("tables"):
+            s.pop("tables", None)
+        sources.append(s)
+    purchase = sorted((dated(r) for r in rules.get("purchase") or []),
+                      key=lambda r: key(r, ("connector", "match_kind", "match_value", "valid_from")))
+    brand = sorted((dated(r) for r in rules.get("brand_country") or []),
+                   key=lambda r: key(r, ("connector", "account_id", "valid_from")))
+    return {"sources": sources, "rules": {"purchase": purchase, "brand_country": brand}}
+
+
+def rebuild_query() -> str:
+    """Read-only SELECT for execute_query: the manifest of the tables in place, as one JSON
+    cell. Default purchase rules (origin 'sheet') are left out: the sheets give them back."""
+    r, m = T["llm_agg_rules"], T["llm_agg_manifest"]
+    return f"""SELECT TO_JSON_STRING(STRUCT(
+  ARRAY(
+    SELECT AS STRUCT connector, source_dataset AS dataset, connector_account_id,
+      CAST(added_on AS STRING) AS added_on, tables
+    FROM {m} ORDER BY connector, source_dataset
+  ) AS sources,
+  STRUCT(
+    ARRAY(
+      SELECT AS STRUCT connector, match_kind, match_value, CAST(valid_from AS STRING) AS valid_from,
+        CAST(valid_to AS STRING) AS valid_to, label
+      FROM {r} WHERE rule_type = 'purchase' AND origin = 'manifest'
+    ) AS purchase,
+    ARRAY(
+      SELECT AS STRUCT connector, account_id, brand, country, CAST(valid_from AS STRING) AS valid_from,
+        CAST(valid_to AS STRING) AS valid_to, label
+      FROM {r} WHERE rule_type = 'brand_country'
+    ) AS brand_country
+  ) AS rules
+)) AS manifest
+"""
+
+
 def required_tables(sheet: dict) -> list:
     cv = sheet["conversions"]
     tables = [sheet["stats"]["table"]]
@@ -164,17 +220,17 @@ def purchase_rules(manifest: dict, sheets: dict, connectors: list) -> list:
     """Manifest purchase rules; the sheet default for a connector the manifest does not cover."""
     custom = (manifest.get("rules") or {}).get("purchase") or []
     covered = {r["connector"] for r in custom}
-    rules = list(custom)
+    rules = [dict(r, origin="manifest") for r in custom]
     for sku in connectors:
         if sku in covered:
             continue
         default = sheets[sku]["conversions"]["purchase_default"]
         if isinstance(default, list):
             rules += [{"connector": sku, "match_kind": "conversion_id", "match_value": v,
-                       "label": f"Default: {v} is a purchase"} for v in default]
+                       "label": f"Default: {v} is a purchase", "origin": "sheet"} for v in default]
         else:
             rules += [{"connector": sku, "match_kind": "category", "match_value": v,
-                       "label": f"Default: actions of category {v} are purchases"}
+                       "label": f"Default: actions of category {v} are purchases", "origin": "sheet"}
                       for v in default["category_values"]]
     return rules
 
@@ -208,6 +264,7 @@ def _struct(head: list, rule: dict) -> str:
     values = [lit(v) for v in head]
     values += [dlit(rule.get("valid_from"), OPEN_START), dlit(rule.get("valid_to"), OPEN_END),
                lit(rule.get("label"))]
+    values.append(lit(rule.get("origin", "manifest")))
     return "(" + ", ".join(values) + ")"
 
 
@@ -650,7 +707,8 @@ def _manifest_rows(sources: list, sheets: dict) -> str:
         rows.append("(" + ", ".join([lit(s["connector"]), lit(s["dataset"]),
                                      lit(s.get("connector_account_id")), str(int(sh["sheet_version"])),
                                      lit(sh["status"]), lit(GENERATOR_VERSION),
-                                     dlit(s.get("added_on"), OPEN_START)]) + ")")
+                                     dlit(s.get("added_on"), OPEN_START),
+                                     "[" + ", ".join(lit(t) for t in s.get("tables") or []) + "]"]) + ")")
     return _unnest("llm_agg_manifest", rows)
 
 
@@ -719,6 +777,7 @@ def report() -> str:
 
 
 def procedure(manifest: dict, sheets: dict) -> str:
+    manifest = canonical(manifest)
     sources = validate(manifest, sheets)
     connectors = sorted({s["connector"] for s in sources})
     rules = purchase_rules(manifest, sheets, connectors)
@@ -746,6 +805,7 @@ def procedure(manifest: dict, sheets: dict) -> str:
 # region preview
 def preview(manifest: dict, sheets: dict, start: str, end: str) -> str:
     """Read-only totals per source over [start, end], computed like the procedure."""
+    manifest = canonical(manifest)
     sources = validate(manifest, sheets)
     connectors = sorted({s["connector"] for s in sources})
     rules = purchase_rules(manifest, sheets, connectors)
@@ -784,6 +844,9 @@ def _indent(text: str, n: int) -> str:
 def main() -> None:
     here = os.path.dirname(os.path.abspath(__file__))
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    if sys.argv[1:] == ["--rebuild-query"]:
+        sys.stdout.write(rebuild_query())
+        return
     ap.add_argument("manifest")
     ap.add_argument("--out", required=True)
     ap.add_argument("--sheets", default=os.path.join(here, "..", "connectors"))

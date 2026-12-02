@@ -42,6 +42,73 @@ class Determinism(unittest.TestCase):
         shuffled["sources"].reverse()
         self.assertEqual(procedure(), procedure(shuffled))
 
+    def test_rule_order_does_not_matter(self):
+        shuffled = copy.deepcopy(MANIFEST)
+        shuffled["rules"]["brand_country"].reverse()
+        self.assertEqual(procedure(), procedure(shuffled))
+
+
+def read_back(manifest):
+    """What rebuild_query returns once the procedure has run: the rows the procedure writes
+    in llm_agg_manifest and llm_agg_rules, in the shape TO_JSON_STRING gives them."""
+    m = gen.canonical(manifest)
+    connectors = sorted({s["connector"] for s in m["sources"]})
+    purchase = [r for r in gen.purchase_rules(m, SHEETS, connectors) if r["origin"] == "manifest"]
+    keep = ("connector", "match_kind", "match_value", "valid_from", "valid_to", "label")
+    return json.loads(json.dumps({
+        "sources": [{"connector": s["connector"], "dataset": s["dataset"],
+                     "connector_account_id": s.get("connector_account_id"),
+                     "added_on": s["added_on"], "tables": s.get("tables") or []}
+                    for s in sorted(m["sources"], key=lambda s: (s["connector"], s["dataset"]))],
+        "rules": {
+            "purchase": [{k: r.get(k) for k in keep} for r in reversed(purchase)],
+            "brand_country": [{"connector": r["connector"], "account_id": str(r["account_id"]),
+                               "brand": r.get("brand"), "country": r.get("country"),
+                               "valid_from": r["valid_from"], "valid_to": r["valid_to"],
+                               "label": r.get("label")}
+                              for r in reversed(m["rules"]["brand_country"])],
+        },
+    }))
+
+
+class RebuildFromWarehouse(unittest.TestCase):
+    """Adding an account or changing a rule starts from the manifest of the tables in place,
+    read back with rebuild_query: it must give the same procedure, byte for byte."""
+
+    def test_round_trip_gives_the_same_procedure(self):
+        self.assertEqual(procedure(), procedure(read_back(MANIFEST)))
+
+    def test_round_trip_keeps_a_custom_purchase_rule_and_drops_the_defaults(self):
+        m = copy.deepcopy(MANIFEST)
+        m["rules"]["purchase"] = [{"connector": "meta", "match_kind": "conversion_id",
+                                   "match_value": "offsite_conversion.fb_pixel_purchase",
+                                   "valid_from": "2026-01-01", "label": "Pixel purchases"}]
+        back = read_back(m)
+        self.assertEqual([r["match_value"] for r in back["rules"]["purchase"]],
+                         ["offsite_conversion.fb_pixel_purchase"])
+        self.assertEqual(procedure(m), procedure(back))
+
+    def test_round_trip_keeps_the_tables_found(self):
+        m = {"sources": [{"connector": "meta", "dataset": "prod_m",
+                          "tables": ["ad_stats", "ad_conv", "ad_conv_actions", "ad_conv_action_values"]}]}
+        self.assertEqual(procedure(m), procedure(read_back(m)))
+        self.assertNotIn("prod_m.campaign_stats", procedure(read_back(m)))
+
+    def test_origin_is_written_for_every_rule(self):
+        rules = procedure().split("CREATE OR REPLACE TABLE quanti_agg.llm_agg_rules AS")[1].split("]);")[0]
+        rows = [l for l in rules.splitlines() if l.strip().startswith("('")]
+        self.assertTrue(rows)
+        for row in rows:
+            self.assertRegex(row, r", '(manifest|sheet)'\)")
+        self.assertIn("'Default: omni_purchase is a purchase', 'sheet')", rules)
+
+    def test_rebuild_query_reads_only_what_the_procedure_writes(self):
+        q = gen.rebuild_query()
+        self.assertNotRegex(q, r"\b(CREATE|MERGE|INSERT|UPDATE|DELETE)\b")
+        self.assertIn("origin = 'manifest'", q)
+        for col in ("tables", "added_on", "connector_account_id"):
+            self.assertIn(col, q)
+
 
 class AcceptedByMcpPublic(unittest.TestCase):
     """create_aggregation_view refuses the procedure otherwise, before touching BigQuery."""

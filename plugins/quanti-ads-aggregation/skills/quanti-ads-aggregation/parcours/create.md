@@ -176,6 +176,7 @@ Tell the user:
   30 days are recomputed (90 for conversions), so late platform corrections land.
 - **What to watch**: `llm_agg_quality`. They can ask you "are my ad tables OK?" in any
   conversation.
-- **What is not covered yet** by this version: adding an account or changing a rule.
+- **What can change later**: adding an account, a purchase or brand rule, in any
+  conversation ("add my second Google Ads account to my ad tables").
 
 Close the run (`run_status: "completed"`).

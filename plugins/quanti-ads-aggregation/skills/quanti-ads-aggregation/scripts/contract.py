@@ -106,6 +106,7 @@ TABLES = {
             ("sheet_status", "STRING", "draft or certified", False),
             ("generator_version", "STRING", "Version of the generator that wrote the procedure", False),
             ("added_on", "DATE", "Day the connector account was added", False),
+            ("tables", "ARRAY<STRING>", "Tables found for this connector account at setup; empty when not checked", False),
         ],
     },
     "llm_agg_rules": {
@@ -123,6 +124,7 @@ TABLES = {
             ("valid_from", "DATE", "First day the rule applies", False),
             ("valid_to", "DATE", "Last day the rule applies (9999-12-31 when open)", False),
             ("label", "STRING", "The rule in plain language", False),
+            ("origin", "STRING", "manifest: chosen with the user; sheet: the platform's default", False),
         ],
     },
     "llm_agg_quality": {

@@ -80,7 +80,8 @@ project's last connector).
 | To create the tables | [parcours/create.md](parcours/create.md) |
 | To use the tables (a number, a chart, a comparison) | *Query the tables* below |
 | To understand a quality alert | *Read the quality checks* below |
-| To add a connector account, change a purchase or brand rule | Not covered by this version: say so, and that the tables keep running as they are |
+| To add a connector account, change a purchase or brand rule | [parcours/update.md](parcours/update.md) |
+| To remove a connector account | Not covered by this version: its rows would stay in the tables. Say so |
 | To stop the tables | *Stop* below |
 
 Before anything, `list_aggregation_views` on the project: if `quanti_agg.llm_agg_ads`
@@ -94,7 +95,13 @@ python3 ${CLAUDE_SKILL_DIR}/scripts/generate.py manifest.json --out out/
     out/outputs.json    its `outputs` argument
 python3 ${CLAUDE_SKILL_DIR}/scripts/generate.py manifest.json --out out/ --preview 2026-11-01 2026-11-30
     out/preview.sql     a read-only SELECT for execute_query: totals per connector account
+python3 ${CLAUDE_SKILL_DIR}/scripts/generate.py --rebuild-query
+    prints a read-only SELECT for execute_query: the manifest of the tables in place
 ```
+
+The manifest is never kept in the conversation: the procedure writes it in
+`llm_agg_manifest` and `llm_agg_rules`, and `--rebuild-query` reads it back. A manifest
+read back gives the same procedure, byte for byte.
 
 It needs PyYAML (`pip install pyyaml` if missing). It refuses a bad manifest with a
 `manifest error:` line: fix the manifest with the user, never the generator. The mapping
