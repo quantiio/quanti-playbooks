@@ -1,0 +1,15 @@
+{
+  "sources": [
+    {"connector": "meta", "dataset": "prod_meta", "connector_account_id": "meta-1", "added_on": "2026-12-02"},
+    {"connector": "googleads", "dataset": "prod_google_ads_fr", "connector_account_id": "google-ads-fr", "added_on": "2026-12-02"},
+    {"connector": "googleads", "dataset": "prod_google_ads_it", "connector_account_id": "google-ads-it", "added_on": "2026-12-02"}
+  ],
+  "rules": {
+    "brand_country": [
+      {"connector": "googleads", "account_id": "1111111111", "brand": "Brand A", "country": "FR",
+       "valid_from": null, "valid_to": null, "label": "Account 1111111111 is Brand A France"},
+      {"connector": "meta", "account_id": "2222222222", "brand": "L'Atelier", "country": "IT",
+       "valid_from": "2026-01-01", "valid_to": null, "label": "Account 2222222222 is L'Atelier Italy"}
+    ]
+  }
+}

@@ -1,0 +1,93 @@
+# Mapping sheet: Google Ads → aggregation output contract.
+# Read by scripts/generate.py. Column names are the warehouse names of Quanti's prebuilds.
+
+sku: googleads
+sheet_version: 1
+status: draft            # certified once the checks pass on a reference project
+
+source:
+  date_column: date                # equals _quanti_date (checked), in the account's time zone
+  partition_column: _quanti_date   # every read filters on it
+  dedup_order: _quanti_loaded_at   # keep the latest row per grain, whatever the insert_mode says
+
+hierarchy:
+  account:  { id: customer_id, name: customer_descriptive_name }
+  campaign: { id: campaign_id, name: campaign_name }
+  adgroup:  { id: ad_group_id, name: ad_group_name }
+  ad:       { id: ad_id,       name: ad_name }
+
+currency:
+  table: account_history           # not on the stats rows
+  join: { id: customer_id }        # account_history.id = customer_id
+  column: currency_code
+  latest_by: _quanti_loaded_at     # a history: several rows per account, keep the latest
+
+stats:
+  table: ad_stats
+  grain: [date, ad_id, device, ad_network_type]   # segmented: sum to day × ad
+  metrics:
+    spend:       { column: cost_micros, divide_by: 1000000 }
+    clicks:      { column: clicks }
+    impressions: { column: impressions }
+
+campaign_stats:
+  table: campaign_stats
+  grain: [date, campaign_id, device, ad_network_type]
+
+campaign_residual:
+  enabled: true                    # Performance Max and shopping campaigns have no ad rows
+  # Per day and campaign, campaign total − sum of its ads, on a campaign-level row:
+  #  - campaign with no ad row in the whole window (Performance Max): all of it;
+  #  - campaign with ad rows that day: the uncovered part, if any;
+  #  - campaign that usually has ad rows but none that day: a missing sync, not a
+  #    residual. Nothing is written; the missing_days check reports it.
+
+conversions:
+  shape: rows                      # one row per conversion action
+  table: ad_conv
+  grain: [date, ad_id, conversion_action]
+  conversion_id: conversion_action          # resource name, stable
+  conversion_name: conversion_action_name
+  conversions: conversions               # primary actions only; secondary ones are 0 here
+  conversions_value: conversions_value
+  purchase_default:
+    category_column: conversion_action_category
+    category_values: [PURCHASE]
+    # safe only because `conversions` counts primary actions: never all_conversions
+  residual:
+    table: campaign_conv           # conversions of campaigns without ad rows
+    grain: [date, campaign_id, conversion_action]
+
+recompute_window_days:
+  stats: 30
+  conversions: 90
+
+pitfalls:
+  - >
+    ad_stats is split by device and network: one ad has several rows per day. Always sum
+    to day × ad before comparing or joining.
+  - >
+    cost_micros is in millionths of the currency. active_view_measurable_cost_micros too.
+  - >
+    The conversions column of ad_stats mixes every conversion action counted in
+    "Conversions": never use it for purchases, use ad_conv and the purchase rule.
+  - >
+    Identifiers are INTEGER in the source: cast them to STRING before building entity_key.
+  - >
+    Accounts often track the same purchase with several actions (client-side, server-side,
+    enhanced, new vs returning customer), all in the PURCHASE category. Only primary
+    actions have a value in `conversions`; `all_conversions` counts every one of them
+    (5.4 times the purchases on the reference project). Never sum all_conversions.
+  - >
+    Performance Max campaigns have no ad rows: on the reference project they carried 63 %
+    of the spend and 26 % of the purchases. Without the campaign residual they vanish.
+
+evidence:
+  - check: campaign residual needed
+    result: 7 campaigns without ad rows, 63 % of 30-day spend; covered campaigns match to the unit
+  - check: conversions residual needed
+    result: ad_conv holds 74 % of campaign_conv purchases
+  - check: purchase rule
+    result: 20 PURCHASE actions, 2 with conversions > 0
+  - check: date equals _quanti_date
+    result: 0 mismatch

@@ -1,0 +1,84 @@
+# Mapping sheet: Meta Ads → aggregation output contract.
+# Read by scripts/generate.py. Column names are the warehouse names of Quanti's prebuilds.
+
+sku: meta
+sheet_version: 1
+status: draft            # certified once the checks pass on a reference project
+
+source:
+  date_column: _quanti_date        # day of delivery, already in the ad account's time zone
+  partition_column: _quanti_date   # every read filters on it
+  dedup_order: _quanti_loaded_at   # keep the latest row per grain, whatever the insert_mode says
+
+hierarchy:
+  account:  { id: account_id,  name: account_name }
+  campaign: { id: campaign_id, name: campaign_name }
+  adgroup:  { id: adset_id,    name: adset_name }
+  ad:       { id: ad_id,       name: ad_name }
+
+currency:
+  column: account_currency         # on every stats row
+
+stats:
+  table: ad_stats
+  grain: [_quanti_date, ad_id]     # one row per day and ad (checked: 0 duplicate over 90 days)
+  metrics:
+    spend:       { column: spend }         # account currency, not micros
+    clicks:      { column: clicks }        # all clicks; link clicks are inline_link_clicks
+    impressions: { column: impressions }
+
+campaign_stats:                    # reference for the missing_days and reconciliation checks
+  table: campaign_stats
+  grain: [_quanti_date, campaign_id]
+
+campaign_residual:
+  enabled: false                   # ad level = campaign level, to the cent, on every synced day
+
+conversions:
+  shape: child_rows                # actions are stored in child tables, one row per action type
+  parent:
+    table: ad_conv
+    grain: [_quanti_date, ad_id]
+  counts:
+    table: ad_conv_actions
+    join: [_quanti_id, _quanti_date]   # child._quanti_id = parent._quanti_id
+    action_column: action_type
+    value_column: value
+  values:
+    table: ad_conv_action_values
+    join: [_quanti_id, _quanti_date]
+    action_column: action_type
+    value_column: value
+  conversion_id: action_type
+  conversion_name: action_type
+  purchase_default: [omni_purchase]
+
+recompute_window_days:
+  stats: 30
+  conversions: 90                  # Meta keeps attributing conversions for days after the click
+
+pitfalls:
+  - >
+    The same conversion is reported under several action types
+    (purchase, omni_purchase, onsite_web_purchase, offsite_conversion.fb_pixel_purchase…),
+    with identical totals. Summing every action type multiplies conversions. Pick one per
+    family; the default purchase is omni_purchase.
+  - >
+    ad_conv itself holds no metric: the prebuild declares actions and action_values as
+    SUBRECORDS, written to ad_conv_actions and ad_conv_action_values.
+  - >
+    Child columns 1d_view and 7d_click are stored as _1d_view and _7d_click. value is
+    the default attribution setting of the account.
+  - >
+    The catalog may announce a different insert_mode than the table really has (merge vs
+    delete_insert seen on the same table): always deduplicate on the grain.
+
+evidence:
+  - check: grain unique
+    result: ad_stats, ad_conv, campaign_stats — 0 duplicate over 90 days
+  - check: ad level equals campaign level
+    result: equal to the cent on every day with ad rows; 13 days without any ad row = missing sync
+  - check: child tables join
+    result: 100 % of ad_conv_actions rows join ad_conv on _quanti_id + _quanti_date
+  - check: purchase aliases
+    result: purchase, omni_purchase, onsite_web_purchase, offsite_conversion.fb_pixel_purchase identical
