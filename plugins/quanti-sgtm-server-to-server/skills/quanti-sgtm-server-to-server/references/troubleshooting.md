@@ -36,6 +36,9 @@ export.
 ## DNS check fails (`check_dns`)
 
 Fix in that order:
+- **The zone does not resolve**: usually the wrong zone was typed (`www.yoursite.com`, a
+  full URL, or a subdomain instead of the domain bought). Derive it again from the site's
+  address. If it is right, the domain's name servers are not set at the registrar.
 - **A CNAME is on the name**: remove it, then add the A and AAAA. A name cannot have a
   CNAME and other records at once.
 - **The AAAA is missing**: both are required. Without it, visitors on IPv6 networks never
