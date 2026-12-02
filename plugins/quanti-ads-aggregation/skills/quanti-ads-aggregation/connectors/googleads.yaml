@@ -37,10 +37,12 @@ campaign_stats:
 campaign_residual:
   enabled: true                    # Performance Max and shopping campaigns have no ad rows
   # Per day and campaign, campaign total − sum of its ads, on a campaign-level row:
-  #  - campaign with no ad row in the whole window (Performance Max): all of it;
+  #  - campaign that never had an ad row (Performance Max): all of it;
   #  - campaign with ad rows that day: the uncovered part, if any;
-  #  - campaign that usually has ad rows but none that day: a missing sync, not a
-  #    residual. Nothing is written; the missing_days check reports it.
+  #  - campaign that had ad rows, but none that day: a missing sync, not a residual.
+  #    Nothing is written; the missing_days check reports it.
+  # "Had ad rows" reads the window AND the target's history, never the window alone:
+  # otherwise an incremental run and a full run disagree (seen in staging, 2026-12-02).
 
 conversions:
   shape: rows                      # one row per conversion action
