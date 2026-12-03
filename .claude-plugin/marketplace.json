@@ -24,7 +24,7 @@
     {
       "name": "quanti-ads-aggregation",
       "source": "./plugins/quanti-ads-aggregation",
-      "description": "Staging test, not for clients yet. Build one daily table of ad performance for Google Ads and Meta, the same columns for every platform, with data quality checks."
+      "description": "Build one daily table of ad performance for Google Ads and Meta, the same columns for every platform, with data quality checks, step by step, without writing SQL."
     },
     {
       "name": "quanti-sgtm-client-to-server",

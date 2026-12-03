@@ -12,6 +12,6 @@ then enter `quantiio/quanti-playbooks`. Pick the playbooks you need from the lis
 | Plugin | Status |
 |---|---|
 | `quanti-smoke-test` | Internal test plugin (staging), not for clients |
-| `quanti-ads-aggregation` | Staging test, not for clients yet |
+| `quanti-ads-aggregation` | Ad platform aggregation tables (Google Ads, Meta) |
 
 Migration playbooks for server-side Google Tag Manager are in preparation.
