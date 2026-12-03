@@ -5,9 +5,9 @@ mapping with the user, in the manifest (`sheets.<sku>`); the generator checks it
 the SQL, as for a shipped sheet. The preview against the platform's own interface is what
 proves it right: a provisional sheet is never trusted before that.
 
-Say it to the user in one sentence: "Quanti has no ready-made mapping for this platform: we
-will write it together from its tables, and check it against its interface before
-anything is created."
+Say it to the user in one sentence: "This plugin has no ready-made mapping for this
+platform's tables yet: we will build it together, and check it against its interface
+before anything is created."
 
 ## 1. Is it an ad platform?
 

@@ -8,9 +8,10 @@ checks them: a platform that is late or a day that did not sync is reported, not
 ## What you need
 
 - A Quanti project whose data warehouse is **BigQuery**, with ad platform connector
-  accounts. Google Ads and Meta are mapped by Quanti; for any other platform (Pinterest,
-  TikTok, Criteo, LinkedIn…), Claude writes the mapping with you from its tables and
-  checks it against the platform's interface before anything is created.
+  accounts. Google Ads and Meta come with a ready-made mapping in this plugin; for the
+  other platforms (Pinterest, TikTok, Criteo, LinkedIn…), Claude builds the mapping with
+  you from their tables and checks it against the platform's interface before anything
+  is created.
 - To know which conversion action counts as a purchase in your ad accounts, and which
   brand and country each account is for, if you report that way.
 
@@ -25,8 +26,8 @@ needs code execution enabled: it runs the generator that writes the SQL.
 ## What it runs, sends and creates
 
 - **In Claude (code execution)**: Claude runs `generate.py`, bundled with the plugin. It
-  reads the choices you made (a small JSON file, with the mapping of the platforms Quanti
-  does not map yet) and writes the SQL; it reads nothing else and sends nothing anywhere.
+  reads the choices you made (a small JSON file, with the mapping of the platforms that
+  have no ready-made one in the plugin) and writes the SQL; it reads nothing else and sends nothing anywhere.
   The SQL is not written by the AI: same choices, same SQL.
 - **In your data warehouse**: one procedure and seven tables in the `quanti_agg` dataset,
   all named `llm_agg_*`. The procedure only reads your connector tables and only writes
