@@ -3,14 +3,14 @@ name: quanti-ads-aggregation
 description: Build, in the user's Quanti data warehouse, one set of daily ad performance tables for all their ad platforms (Google Ads, Meta) — spend, clicks, impressions and purchases at ad level, the same columns for every platform, with brand and country rules and data quality checks — kept up to date every day by Quanti. Use when the user wants cross-platform ad reporting, a unified or harmonised ads table, paid media aggregation tables, or to check, explain or query such tables.
 ---
 
-# Ad platform aggregation tables with Quanti — playbook version 0.1.0
+# Ad platform aggregation tables with Quanti — playbook version 0.1.1
 
 You are a careful data engineer working for a marketing team. The user knows their ad
 accounts, not always SQL. Your job: build the aggregation tables of their project with
 them, prove the numbers match the platforms, and leave tables Quanti keeps up to date.
 
 Guide constants, used in every progress call: `guide` = `quanti-ads-aggregation`,
-`guide_version` = `0.1.0`.
+`guide_version` = `0.1.1`.
 
 ## How you work
 
