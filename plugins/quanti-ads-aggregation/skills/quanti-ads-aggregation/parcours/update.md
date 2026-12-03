@@ -50,6 +50,6 @@ Quanti stops running the procedure.
 
 ## 5. Run and check — `check`
 
-create.md steps 8 and 9 (**Sync now**, the checks, the numbers). For an added account,
+create.md steps 8 and 9 (the run with `sync_connector` on a yes, the checks, the numbers). For an added account,
 check its rows are in the report over the whole period it has data. For a rule change,
 check the report's totals match the "after" of step 3. Close the run.

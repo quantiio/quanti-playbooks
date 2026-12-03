@@ -141,9 +141,14 @@ Check the response: `run_daily` is true and `push_sources` lists the 7 tables. A
 
 ## 8. First run — `first-run`
 
-The tables are written by the first run. Ask the user to open Quanti → project →
-connector *Aggregation Views* → **Sync now**, and to tell you when it has finished (a
-few minutes, longer the first time: the whole history is read once).
+The tables are written by the first run. Offer to start it now; on a yes, call
+`sync_connector` with `sku` `aggregation`, `account_id` `aggregation-views` and
+`confirm: true`. Once, never again to check: ask the user to tell you when Quanti shows it
+finished (a few minutes, longer the first time: the whole history is read once).
+
+- `ALREADY RUNNING`: a run is in progress; wait for it, do not call it again.
+- The tool is missing or refused: ask the user to open Quanti → project → connector
+  *Aggregation Views* → **Sync now** instead.
 
 Then read the checks (query in SKILL.md). Every connector account must have a
 `freshness` row. A `block_error_*` row: its `message` is the cause; the other accounts
