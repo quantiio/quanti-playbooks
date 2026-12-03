@@ -1,8 +1,8 @@
 {
   "name": "quanti-ads-aggregation",
   "displayName": "Quanti — ad platform aggregation tables",
-  "version": "0.1.1",
-  "description": "Claude builds, in your data warehouse, one set of daily tables for all your ad platforms (Google Ads, Meta): spend, clicks, impressions and purchases at ad level, the same columns for every platform, with brand and country rules and daily quality checks. Quanti keeps them up to date every day.",
+  "version": "0.2.0",
+  "description": "Claude builds, in your data warehouse, one set of daily tables for every ad platform of your project (Google Ads, Meta, Pinterest, TikTok, Criteo...): spend, clicks, impressions and purchases at the finest level each platform reports, the same columns for every platform, with brand and country rules and daily quality checks. Quanti keeps them up to date every day.",
   "author": { "name": "Quanti", "url": "https://www.quanti.io" },
   "license": "MIT"
 }

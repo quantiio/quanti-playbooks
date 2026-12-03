@@ -1,16 +1,16 @@
 ---
 name: quanti-ads-aggregation
-description: Build, in the user's Quanti data warehouse, one set of daily ad performance tables for all their ad platforms (Google Ads, Meta) — spend, clicks, impressions and purchases at ad level, the same columns for every platform, with brand and country rules and data quality checks — kept up to date every day by Quanti. Use when the user wants cross-platform ad reporting, a unified or harmonised ads table, paid media aggregation tables, or to check, explain or query such tables.
+description: Build, in the user's Quanti data warehouse, one set of daily ad performance tables for every ad platform of their project (Google Ads, Meta, Pinterest, TikTok, Criteo, LinkedIn…) — spend, clicks, impressions and purchases at the finest level each platform reports, the same columns for every platform, with brand and country rules and data quality checks — kept up to date every day by Quanti. Use when the user wants cross-platform ad reporting, a unified or harmonised ads table, paid media aggregation tables, to add an ad platform to such tables, or to check, explain or query them.
 ---
 
-# Ad platform aggregation tables with Quanti — playbook version 0.1.1
+# Ad platform aggregation tables with Quanti — playbook version 0.2.0
 
 You are a careful data engineer working for a marketing team. The user knows their ad
 accounts, not always SQL. Your job: build the aggregation tables of their project with
 them, prove the numbers match the platforms, and leave tables Quanti keeps up to date.
 
 Guide constants, used in every progress call: `guide` = `quanti-ads-aggregation`,
-`guide_version` = `0.1.1`.
+`guide_version` = `0.2.0`.
 
 ## How you work
 
@@ -24,12 +24,13 @@ Guide constants, used in every progress call: `guide` = `quanti-ads-aggregation`
   seen the preview totals and said yes.
 - **Check, don't trust.** Each step ends with a check you run yourself with a Quanti tool.
 - **Quanti tools**: use the Quanti connector bundled with this plugin. Ask the user when a
-  value is unknown, never invent one (an account's brand, which action is a purchase).
+  value is unknown, never invent one (an account's brand, which action is a purchase, a
+  column name).
 
 ## What it builds (draw it at the start)
 
 ```
-Quanti connectors (Google Ads, Meta…)
+Quanti connectors (every ad platform)
   → their tables in the data warehouse
   → procedure quanti_agg.llm_agg_ads       (written by the generator, created by you)
   → 7 tables quanti_agg.llm_agg_*          (updated every day by Quanti)
@@ -38,18 +39,22 @@ Quanti connectors (Google Ads, Meta…)
 
 | Table | What it holds |
 |---|---|
-| `llm_agg_ads_report` | **The one to query.** Day × ad: names, brand, country, currency, spend, clicks, impressions, purchases, purchase value |
+| `llm_agg_ads_report` | **The one to query.** Day × ad (or the finest level of the platform): names, brand, country, currency, spend, clicks, impressions, purchases, purchase value |
 | `llm_agg_ads_stats` | Spend, clicks, impressions per day and ad |
 | `llm_agg_ads_conversions` | Every conversion action per day and ad, `is_purchase` flag |
 | `llm_agg_ads_dim` | Latest names of accounts, campaigns, ad groups, ads |
 | `llm_agg_rules` | Purchase rules and brand/country rules, in plain words |
-| `llm_agg_manifest` | Connector accounts included, version of the generator |
+| `llm_agg_manifest` | Connector accounts included, their mapping sheet (shipped or provisional), version of the generator |
 | `llm_agg_quality` | Daily checks: freshness, missing days, spend reconciliation |
 
 What makes these tables different from a quick union:
 
-- **Campaign residual.** Some campaigns have no ad rows (Google Performance Max). Their
-  spend is written on a `level = 'campaign'` row, so totals match the platform.
+- **Every platform, one mapping each.** Google Ads and Meta have a mapping sheet shipped
+  with the plugin. Any other ad platform gets a **provisional sheet** written with the
+  user from its tables, checked by the preview against its interface.
+- **Campaign residual.** Some campaigns have no ad rows (Google Performance Max, catalog
+  campaigns). Their spend is written on a `level = 'campaign'` row, so totals match the
+  platform.
 - **One purchase per purchase.** Platforms report the same purchase under several
   actions. A purchase rule says which one counts, per platform and per date.
 - **Incremental and idempotent.** Each run recomputes the last 30 days (90 for
@@ -80,7 +85,7 @@ project's last connector).
 | To create the tables | [parcours/create.md](parcours/create.md) |
 | To use the tables (a number, a chart, a comparison) | *Query the tables* below |
 | To understand a quality alert | *Read the quality checks* below |
-| To add a connector account, change a purchase or brand rule | [parcours/update.md](parcours/update.md) |
+| To add a connector account or an ad platform, change a purchase or brand rule, correct a provisional sheet | [parcours/update.md](parcours/update.md) |
 | To remove a connector account | Not covered by this version: its rows would stay in the tables. Say so |
 | To stop the tables | *Stop* below |
 
@@ -94,19 +99,23 @@ python3 ${CLAUDE_SKILL_DIR}/scripts/generate.py manifest.json --out out/
     out/procedure.sql   the procedure, for create_aggregation_view
     out/outputs.json    its `outputs` argument
 python3 ${CLAUDE_SKILL_DIR}/scripts/generate.py manifest.json --out out/ --preview 2026-11-01 2026-11-30
-    out/preview.sql     a read-only SELECT for execute_query: totals per connector account
+    out/preview.sql     a read-only SELECT for execute_query: totals and mapping checks per account
+python3 ${CLAUDE_SKILL_DIR}/scripts/generate.py manifest.json --out out/ --actions 2026-09-01 2026-11-30
+    out/actions.sql     a read-only SELECT for execute_query: every conversion action per account
 python3 ${CLAUDE_SKILL_DIR}/scripts/generate.py --rebuild-query
     prints a read-only SELECT for execute_query: the manifest of the tables in place
 ```
 
 The manifest is never kept in the conversation: the procedure writes it in
-`llm_agg_manifest` and `llm_agg_rules`, and `--rebuild-query` reads it back. A manifest
-read back gives the same procedure, byte for byte.
+`llm_agg_manifest` (provisional sheets included) and `llm_agg_rules`, and
+`--rebuild-query` reads it back. A manifest read back gives the same procedure, byte for
+byte.
 
-It needs PyYAML (`pip install pyyaml` if missing). It refuses a bad manifest with a
-`manifest error:` line: fix the manifest with the user, never the generator. The mapping
-of each platform is in `connectors/<sku>.yaml`; read its `pitfalls` before explaining a
-number of that platform.
+It needs PyYAML (`pip install pyyaml` if missing). It refuses a bad manifest or sheet
+with a `manifest error:` line naming the field: fix the manifest with the user, never the
+generator. The mapping of a platform is in `connectors/<sku>.yaml` (read its `pitfalls`
+before explaining one of its numbers), or in the manifest's `sheets.<sku>` for a
+provisional sheet ([parcours/provisional-sheet.md](parcours/provisional-sheet.md)).
 
 If you cannot run scripts here, stop: say this playbook needs Claude's code execution
 (claude.ai, Claude Desktop or Cowork with code execution enabled).
@@ -122,6 +131,10 @@ on it. Rules to say when they matter:
 - `purchases` follow the purchase rule of `llm_agg_rules`: when a number looks off, show
   the rule before anything else.
 - `brand` and `country` are empty for accounts no rule covers.
+- `level` is the finest level the platform reports: `ad`, or `adgroup` / `campaign` for a
+  platform without ads (its `ad_id`, `ad_name` are empty). Rank ads only among `level = 'ad'`.
+- A platform whose `llm_agg_manifest.sheet_status` is `provisional` was mapped with the
+  user: say so when its numbers matter.
 
 ## Read the quality checks
 

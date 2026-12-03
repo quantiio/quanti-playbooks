@@ -11,7 +11,7 @@ PROCEDURE = "llm_agg_ads"
 _ENTITY = [
     ("connector", "STRING", "Quanti connector SKU (googleads, meta...)", False),
     ("source_dataset", "STRING", "Dataset of the Quanti connector account the row comes from", False),
-    ("level", "STRING", "ad for an ad row; campaign for the part of a campaign no ad row carries (Performance Max...)", False),
+    ("level", "STRING", "Finest level the platform reports (ad, or adgroup / campaign for a platform without ads); campaign also for the part of a campaign no ad row carries (Performance Max...)", False),
     ("account_id", "STRING", "Ad account ID on the platform", False),
     ("campaign_id", "STRING", "Campaign ID on the platform", False),
     ("adgroup_id", "STRING", "Ad group / ad set ID on the platform, empty on a campaign row", False),
@@ -75,7 +75,7 @@ TABLES = {
         "columns": [
             ("date", "DATE", "Day", False),
             ("connector", "STRING", "Quanti connector SKU", False),
-            ("level", "STRING", "ad, or campaign for the part no ad row carries", False),
+            ("level", "STRING", "ad (or the finest level of the platform), or campaign for the part no ad row carries", False),
             ("account_id", "STRING", "Ad account ID", False),
             ("account_name", "STRING", "Account name", False),
             ("campaign_id", "STRING", "Campaign ID", False),
@@ -103,10 +103,11 @@ TABLES = {
             ("source_dataset", "STRING", "Dataset of the connector account", False),
             ("connector_account_id", "STRING", "Quanti connector account ID", False),
             ("sheet_version", "INT64", "Version of the mapping sheet used", False),
-            ("sheet_status", "STRING", "draft or certified", False),
+            ("sheet_status", "STRING", "certified, draft, or provisional (written with the user, checked by the preview only)", False),
             ("generator_version", "STRING", "Version of the generator that wrote the procedure", False),
             ("added_on", "DATE", "Day the connector account was added", False),
             ("tables", "ARRAY<STRING>", "Tables found for this connector account at setup; empty when not checked", False),
+            ("sheet", "STRING", "The provisional mapping sheet, as JSON; empty for a sheet shipped with the plugin", False),
         ],
     },
     "llm_agg_rules": {

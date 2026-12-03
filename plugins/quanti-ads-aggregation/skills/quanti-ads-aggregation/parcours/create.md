@@ -11,7 +11,7 @@ diagram of SKILL.md. Check the prerequisites, and stop if one is missing:
 
 - A Quanti project on **BigQuery**. `create_aggregation_view` does not exist on
   Snowflake: say so plainly and stop.
-- At least one **Google Ads or Meta connector account** in that project, synced.
+- At least one **ad platform connector account** in that project, synced.
 - Someone who knows **which conversion action is a purchase** in each ad account, and
   which brand and country each account is for (if they report by brand or country).
 
@@ -27,12 +27,24 @@ connectors, sync hours. Then `list_aggregation_views`:
 
 ## 3. Sources — `sources`
 
-List, with the user, the connector accounts to include. Only SKUs with a sheet in
-`connectors/` are supported (`googleads`, `meta`); say which others are not yet.
+The goal is **every ad platform of the project**. From `get_project_context`, list the
+connector accounts of family (`sku_parent`) `advertiser`, and show them to the user as one
+table: platform, account name, last sync. Ask which to include; by default, all.
+
+Each SKU goes one of two ways:
+
+- **A sheet is shipped** in `connectors/` (`googleads`, `meta`): it is used as is.
+- **No sheet**: write a provisional sheet with the user, following
+  [provisional-sheet.md](provisional-sheet.md). It also tells how to recognise a connector
+  of the family that is not an ad platform (no spend): leave that one out and say why.
+
+Never leave a platform out silently: the totals of the tables would look complete and
+not be.
 
 For each account, find its **dataset** with `get_schema_context`, from the connector
-account, never guessed from the SKU (two Google Ads accounts have two datasets). Then check
-its tables with `get_table_schema`. The sheet says which tables are needed:
+account, never guessed from the SKU (two accounts of one platform have two datasets). Then
+check its tables with `get_table_schema`. The sheet says which tables are needed
+(`stats`, `conversions`, `campaign_stats`, lookups); for the shipped sheets:
 
 | Connector | Needed | Optional |
 |---|---|---|
@@ -51,48 +63,49 @@ Record, per account: `connector` (the SKU), `dataset`, `connector_account_id`, `
 Explain in one sentence: platforms report the same purchase under several actions, and
 summing them multiplies purchases. One rule per platform says which ones count.
 
-**Google Ads.** Default: actions of category `PURCHASE`, counted with `conversions`
-(primary actions only). Show what that means on their data:
+Write `manifest.json` with the sources (and the provisional sheets), then list every
+conversion action of every account over the last 90 days:
 
-```sql
-SELECT conversion_action_category AS category, conversion_action_name AS action,
-  ROUND(SUM(conversions), 1) AS conversions, ROUND(SUM(conversions_value)) AS value
-FROM <dataset>.ad_conv
-WHERE _quanti_date >= DATE_SUB(CURRENT_DATE(), INTERVAL 90 DAY)
-GROUP BY 1, 2 HAVING SUM(conversions) > 0 ORDER BY 1, 3 DESC
+```
+python3 ${CLAUDE_SKILL_DIR}/scripts/generate.py manifest.json --out out/ --actions <90 days ago> <yesterday>
 ```
 
-**Meta.** Default: `omni_purchase`. Show the purchase family side by side:
+Run `out/actions.sql` with `execute_query` (read-only). One row per account and action:
+`conversions`, `conversions_value`, and `counted_as_purchase` under the rule in force.
+Show it per platform, purchase-like actions first.
 
-```sql
-SELECT a.action_type, ROUND(SUM(a.value)) AS conversions
-FROM <dataset>.ad_conv_actions a
-WHERE a._quanti_date >= DATE_SUB(CURRENT_DATE(), INTERVAL 90 DAY)
-  AND REGEXP_CONTAINS(a.action_type, r'purchase')
-GROUP BY 1 ORDER BY 2 DESC
-```
+The defaults of the shipped sheets:
 
-Identical totals across `purchase`, `omni_purchase`, `offsite_conversion.fb_pixel_purchase`
-are the same purchases counted several times: that is expected, the rule keeps one.
+- **Google Ads**: actions of category `PURCHASE`, counted with `conversions` (primary
+  actions only).
+- **Meta**: `omni_purchase`. Identical totals across `purchase`, `omni_purchase`,
+  `offsite_conversion.fb_pixel_purchase` are the same purchases counted several times:
+  that is expected, the rule keeps one.
+- **A provisional sheet** has no default: no action counts until the user picks one.
+  Several attribution windows of one sale (post-click, post-click + post-view) are the
+  same purchases: keep one window.
 
 Ask the user to confirm the default or name the action(s) that are purchases. A custom
 rule goes in the manifest (`rules.purchase`, `match_kind` `conversion_id` or `category`,
 `valid_from` if it only applies from a date) and **replaces** the default of that
-platform. Never decide it for them.
+platform. For a provisional sheet, `match_kind` is `conversion_id` and `match_value` an
+action `id` of the sheet. Generate `--actions` again: `counted_as_purchase` must now be
+true exactly on the chosen actions. Never decide it for them.
 
 ## 5. Brand and country — `brand-country`
 
 Optional: ask whether they report by brand or country. If yes, list the accounts (their
-id and name, from `ad_stats` of each dataset, with the column names of the sheet's
-`hierarchy.account`) and ask, for each one, its brand
-and country. One rule per account, with `valid_from` / `valid_to` when an account changed
+id and name: the sheet's `hierarchy.account` columns in its `stats.table`, or in the
+history table a lookup reads them from) and ask, for each one, its brand and country.
+`account_id` in a rule is the platform's account ID as the tables write it. One rule per account, with `valid_from` / `valid_to` when an account changed
 brand. The generator refuses two rules overlapping on the same account and dates.
 An account without a rule has an empty brand and country: say so, it is not an error.
 
 ## 6. Preview — `preview`
 
-Write `manifest.json` (format at the top of `scripts/generate.py`) and show it to the
-user as a short table: accounts, purchase rule, brand rules. Then generate the preview
+Complete `manifest.json` (format at the top of `scripts/generate.py`) and show it to the
+user as a short table: accounts, platform (shipped or provisional sheet), purchase rule,
+brand rules. Then generate the preview
 over the last full month:
 
 ```
@@ -101,7 +114,10 @@ python3 ${CLAUDE_SKILL_DIR}/scripts/generate.py manifest.json --out out/ --previ
 
 Run `out/preview.sql` with `execute_query` (read-only, nothing is created). It returns,
 per connector account: `spend`, `clicks`, `impressions`, `campaign_level_spend` (the
-residual), `campaign_spend_all_days`, `purchases`, `purchase_value`.
+residual), `campaign_spend_all_days`, `campaigns_without_ads_spend`, `purchases`,
+`purchase_value`, and two checks of the mapping, `grain_collisions` and
+`rows_without_campaign`, which must be 0. For a provisional sheet, read
+[provisional-sheet.md](provisional-sheet.md) step 4 before showing anything.
 
 Show it and ask the user to compare with the platform's own interface for the same month
 and accounts. Say what to expect:
@@ -110,6 +126,8 @@ and accounts. Say what to expect:
   `campaign_spend_all_days` higher than `spend` points at those days.
 - `campaign_level_spend` is the spend of campaigns without ads (Performance Max): often a
   large share on Google. Without it, totals would be short by that much.
+- `campaigns_without_ads_spend` above 0 while `campaign_level_spend` is 0: that spend is
+  missing from the tables. The sheet needs the campaign residual.
 - `purchases` equals the platform's count for the chosen action(s), in the account's
   attribution setting.
 

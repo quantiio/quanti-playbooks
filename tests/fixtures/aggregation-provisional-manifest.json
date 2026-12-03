@@ -1,0 +1,338 @@
+{
+ "sources": [
+  {
+   "connector": "tiktok",
+   "dataset": "prod_tiktok",
+   "connector_account_id": "tiktok-1",
+   "added_on": "2026-12-03"
+  },
+  {
+   "connector": "googleads",
+   "dataset": "prod_google_ads",
+   "connector_account_id": "google-ads-1",
+   "added_on": "2026-12-03"
+  },
+  {
+   "connector": "pinterest",
+   "dataset": "prod_pinterest",
+   "connector_account_id": "pinterest-1",
+   "added_on": "2026-12-03"
+  },
+  {
+   "connector": "criteo",
+   "dataset": "prod_criteo",
+   "connector_account_id": "criteo-1",
+   "added_on": "2026-12-03"
+  }
+ ],
+ "sheets": {
+  "pinterest": {
+   "sku": "pinterest",
+   "status": "provisional",
+   "sheet_version": 1,
+   "source": {
+    "date_column": "_quanti_date",
+    "partition_column": "_quanti_date",
+    "dedup_order": "_quanti_loaded_at"
+   },
+   "hierarchy": {
+    "account": {
+     "id": "advertiser_id",
+     "name": "advertiser_name"
+    },
+    "campaign": {
+     "id": "campaign_id",
+     "name": "campaign_name"
+    },
+    "adgroup": {
+     "id": "ad_group_id",
+     "name": "ad_group_name"
+    },
+    "ad": {
+     "id": "pin_promotion_id",
+     "name": "ad_name"
+    }
+   },
+   "lookups": {
+    "pin_promotion_report": [
+     {
+      "table": "advertiser_history",
+      "on": "advertiser_id",
+      "key": "advertiser_id",
+      "columns": {
+       "advertiser_name": "name",
+       "advertiser_currency": "currency"
+      },
+      "latest_by": "_quanti_loaded_at"
+     }
+    ],
+    "campaign_report": [
+     {
+      "table": "advertiser_history",
+      "on": "advertiser_id",
+      "key": "advertiser_id",
+      "columns": {
+       "advertiser_name": "name"
+      },
+      "latest_by": "_quanti_loaded_at"
+     },
+     {
+      "table": "campaign_history",
+      "on": "campaign_id",
+      "key": "campaign_id",
+      "columns": {
+       "campaign_name": "campaign_name"
+      },
+      "latest_by": "_quanti_loaded_at"
+     }
+    ]
+   },
+   "currency": {
+    "column": "advertiser_currency"
+   },
+   "stats": {
+    "table": "pin_promotion_report",
+    "grain": [
+     "_quanti_date",
+     "pin_promotion_id"
+    ],
+    "metrics": {
+     "spend": {
+      "column": "spend_in_micro_dollar",
+      "divide_by": 1000000
+     },
+     "clicks": {
+      "column": "clickthrough_1"
+     },
+     "impressions": {
+      "column": "impression_1"
+     }
+    }
+   },
+   "campaign_stats": {
+    "table": "campaign_report",
+    "grain": [
+     "_quanti_date",
+     "campaign_id"
+    ]
+   },
+   "campaign_residual": {
+    "enabled": true
+   },
+   "conversions": {
+    "shape": "columns",
+    "actions": [
+     {
+      "id": "total_checkout",
+      "name": "Checkout, all attribution",
+      "count": "total_checkout",
+      "value": {
+       "column": "total_checkout_value_in_micro_dollar",
+       "divide_by": 1000000
+      }
+     },
+     {
+      "id": "total_conversions",
+      "name": "All conversions",
+      "count": "total_conversions"
+     }
+    ],
+    "residual": {
+     "table": "campaign_report",
+     "grain": [
+      "_quanti_date",
+      "campaign_id"
+     ]
+    },
+    "purchase_default": [
+     "total_checkout"
+    ]
+   },
+   "recompute_window_days": {
+    "stats": 30,
+    "conversions": 30
+   }
+  },
+  "criteo": {
+   "sku": "criteo",
+   "status": "provisional",
+   "sheet_version": 1,
+   "source": {
+    "date_column": "day",
+    "partition_column": "_quanti_date",
+    "dedup_order": "_quanti_loaded_at"
+   },
+   "hierarchy": {
+    "account": {
+     "id": "advertiser_id",
+     "name": "advertiser"
+    },
+    "campaign": {
+     "id": "campaign_id",
+     "name": "campaign"
+    },
+    "adgroup": {
+     "id": "adset_id",
+     "name": "adset"
+    }
+   },
+   "currency": {
+    "column": "_quanti_currency"
+   },
+   "stats": {
+    "table": "adset_stats_report",
+    "grain": [
+     "day",
+     "adset_id"
+    ],
+    "metrics": {
+     "spend": {
+      "column": "advertiser_cost"
+     },
+     "clicks": {
+      "column": "clicks"
+     },
+     "impressions": {
+      "column": "displays"
+     }
+    }
+   },
+   "conversions": {
+    "shape": "columns",
+    "actions": [
+     {
+      "id": "sales_all_pc_30d",
+      "count": "sales_all_pc_30d",
+      "value": {
+       "column": "revenue_generated_all_pc_30d"
+      }
+     },
+     {
+      "id": "sales_all_pc_30d_pv_24h",
+      "count": "sales_all_pc_30d_pv_24h",
+      "value": {
+       "column": "revenue_generated_all_pc_30d_pv_24h"
+      }
+     }
+    ],
+    "purchase_default": []
+   },
+   "recompute_window_days": {
+    "stats": 30,
+    "conversions": 30
+   }
+  },
+  "tiktok": {
+   "sku": "tiktok",
+   "status": "provisional",
+   "sheet_version": 1,
+   "source": {
+    "date_column": "stat_time_day",
+    "partition_column": "_quanti_date",
+    "dedup_order": "_quanti_loaded_at"
+   },
+   "hierarchy": {
+    "account": {
+     "id": "h_advertiser_id"
+    },
+    "campaign": {
+     "id": "h_campaign_id",
+     "name": "h_campaign_name"
+    },
+    "adgroup": {
+     "id": "h_adgroup_id"
+    },
+    "ad": {
+     "id": "ad_id",
+     "name": "h_ad_name"
+    }
+   },
+   "lookups": {
+    "ad_daily_report": [
+     {
+      "table": "ad_history",
+      "on": "ad_id",
+      "key": "ad_id",
+      "latest_by": "_quanti_loaded_at",
+      "columns": {
+       "h_adgroup_id": "adgroup_id",
+       "h_campaign_id": "campaign_id",
+       "h_advertiser_id": "advertiser_id",
+       "h_ad_name": "ad_name"
+      }
+     },
+     {
+      "table": "campaign_history",
+      "on": "campaign_id",
+      "key": "h_campaign_id",
+      "latest_by": "_quanti_loaded_at",
+      "columns": {
+       "h_campaign_name": "campaign_name"
+      }
+     },
+     {
+      "table": "advertiser_history",
+      "on": "advertiser_id",
+      "key": "h_advertiser_id",
+      "latest_by": "_quanti_loaded_at",
+      "columns": {
+       "h_currency": "currency"
+      },
+      "partitioned": true
+     }
+    ]
+   },
+   "currency": {
+    "column": "h_currency"
+   },
+   "stats": {
+    "table": "ad_daily_report",
+    "grain": [
+     "stat_time_day",
+     "ad_id"
+    ],
+    "metrics": {
+     "spend": {
+      "column": "spend"
+     },
+     "clicks": {
+      "column": "clicks"
+     },
+     "impressions": {
+      "column": "impressions"
+     }
+    }
+   },
+   "conversions": {
+    "shape": "columns",
+    "actions": [
+     {
+      "id": "purchase",
+      "count": "purchase",
+      "value": {
+       "column": "total_purchase_value"
+      }
+     }
+    ],
+    "purchase_default": [
+     "purchase"
+    ]
+   },
+   "recompute_window_days": {
+    "stats": 30,
+    "conversions": 30
+   }
+  }
+ },
+ "rules": {
+  "purchase": [
+   {
+    "connector": "criteo",
+    "match_kind": "conversion_id",
+    "match_value": "sales_all_pc_30d",
+    "valid_from": "2026-01-01",
+    "label": "Criteo purchases are 30-day post-click sales"
+   }
+  ]
+ }
+}

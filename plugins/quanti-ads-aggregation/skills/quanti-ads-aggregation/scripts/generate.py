@@ -9,9 +9,14 @@ Same manifest + same sheets = same SQL, byte for byte. The LLM never writes this
     python3 generate.py --rebuild-query
         prints a read-only SELECT for execute_query: the manifest of the tables in place,
         as one JSON cell, to change it and regenerate
+    python3 generate.py --rebuild-query --without-sheets
+        the same, for tables built by generator 0.2.0 (no `sheet` column yet)
     python3 generate.py manifest.json --out DIR --preview 2026-11-01 2026-11-30
         DIR/preview.sql     read-only SELECT: totals per connector account over the period,
                             computed exactly like the procedure, for execute_query
+    python3 generate.py manifest.json --out DIR --actions 2026-09-01 2026-11-30
+        DIR/actions.sql     read-only SELECT: every conversion action per connector account,
+                            with its totals and whether the purchase rule counts it
 
 manifest.json:
     {
@@ -19,6 +24,9 @@ manifest.json:
         {"connector": "googleads", "dataset": "prod_google_ads",
          "connector_account_id": "google-ads", "added_on": "2026-12-02"}
       ],
+      "sheets": {                # optional: provisional sheets, for connectors with no sheet
+        "pinterest": { ...same format as connectors/*.yaml, status "provisional"... }
+      },
       "rules": {
         "purchase": [            # optional; replaces the sheet default of that connector
           {"connector": "googleads", "match_kind": "conversion_id" | "category",
@@ -43,7 +51,8 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import contract as C  # noqa: E402
 
-GENERATOR_VERSION = "0.2.0"  # 0.2.0: llm_agg_rules.origin, llm_agg_manifest.tables (rebuild)
+GENERATOR_VERSION = "0.3.0"  # 0.3.0: provisional sheets, optional levels, lookups, conversion columns
+LEVELS = ["account", "campaign", "adgroup", "ad"]
 OPEN_START = "1970-01-01"
 OPEN_END = "9999-12-31"
 T = {name: f"{C.DATASET}.{name}" for name in C.TABLES}
@@ -85,7 +94,7 @@ def dlit(value, default: str) -> str:
 
 
 def ident(name: str) -> str:
-    if not _IDENT.match(name or ""):
+    if not isinstance(name, str) or not _IDENT.match(name):
         raise ManifestError(f"not a valid BigQuery name: {name!r}")
     return name
 # endregion
@@ -93,6 +102,7 @@ def ident(name: str) -> str:
 
 # region loading
 def load_sheets(directory: str) -> dict:
+    """The sheets shipped with the plugin (draft or certified), checked like any other."""
     try:
         import yaml
     except ImportError:
@@ -101,9 +111,25 @@ def load_sheets(directory: str) -> dict:
     for fname in sorted(os.listdir(directory)):
         if fname.endswith(".yaml"):
             with open(os.path.join(directory, fname), encoding="utf-8") as f:
-                sheet = yaml.safe_load(f)
+                sheet = check_sheet(yaml.safe_load(f), "file")
             sheets[sheet["sku"]] = sheet
     return sheets
+
+
+def all_sheets(manifest: dict, shipped: dict) -> dict:
+    """Shipped sheets plus the provisional sheets of the manifest (already canonical)."""
+    merged = dict(shipped)
+    used = {s.get("connector") for s in manifest.get("sources") or []}
+    for sku, sheet in sorted((manifest.get("sheets") or {}).items()):
+        if sku in shipped:
+            raise ManifestError(f"a sheet is shipped for {sku!r}: use it, remove the provisional one")
+        if sku not in used:
+            raise ManifestError(f"provisional sheet {sku!r} is used by no source: remove it")
+        sheet = check_sheet(sheet, "manifest")
+        if sheet["sku"] != sku:
+            raise ManifestError(f"provisional sheet {sku!r} says sku {sheet['sku']!r}")
+        merged[sku] = sheet
+    return merged
 
 
 def validate(manifest: dict, sheets: dict) -> list:
@@ -113,14 +139,224 @@ def validate(manifest: dict, sheets: dict) -> list:
     seen = set()
     for s in sources:
         if s.get("connector") not in sheets:
-            raise ManifestError(f"no mapping sheet for connector {s.get('connector')!r}")
+            raise ManifestError(f"no mapping sheet for connector {s.get('connector')!r}: "
+                                "write a provisional sheet (parcours/provisional-sheet.md)")
         ident(s.get("dataset"))
         if s["dataset"] in seen:
             raise ManifestError(f"dataset {s['dataset']} listed twice")
         seen.add(s["dataset"])
         _check_tables(s, sheets[s["connector"]])
-    _check_no_overlap((manifest.get("rules") or {}).get("brand_country") or [])
+    rules = manifest.get("rules") or {}
+    _check_no_overlap(rules.get("brand_country") or [])
+    _check_purchase_rules(rules.get("purchase") or [], sheets)
     return sorted(sources, key=lambda s: (s["connector"], s["dataset"]))
+
+
+def _check_purchase_rules(rules: list, sheets: dict) -> None:
+    """A rule that can match nothing would silently give zero purchases."""
+    for r in rules:
+        cv = sheets.get(r.get("connector"), {}).get("conversions", {})
+        if cv.get("shape") == "none":
+            raise ManifestError(f"{r.get('connector')}: the sheet reads no conversion, a purchase rule cannot apply")
+        if r.get("match_kind") == "category" and not _category_column(cv):
+            raise ManifestError(f"{r.get('connector')}: no conversion category on this platform, "
+                                "use match_kind conversion_id")
+        if r.get("match_kind") == "conversion_id" and cv.get("shape") == "columns":
+            ids = [a["id"] for a in cv["actions"]]
+            if r.get("match_value") not in ids:
+                raise ManifestError(f"{r['connector']}: {r.get('match_value')!r} is not an action of the sheet "
+                                    f"({', '.join(ids)})")
+# endregion
+
+
+# region sheet checks
+_SKU = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
+_STATUSES = ("draft", "certified", "provisional")
+_SHAPES = ("rows", "child_rows", "columns", "none")
+
+
+def finest(sheet: dict) -> str:
+    """Finest level the platform reports: the `level` of its rows in the tables."""
+    h = sheet["hierarchy"]
+    return "ad" if "ad" in h else "adgroup" if "adgroup" in h else "campaign"
+
+
+class _Checker:
+    """Field checks of one sheet, each error naming the field at fault."""
+
+    def __init__(self, sku):
+        self.at = f"sheet {sku!r}: "
+
+    def need(self, cond, msg: str) -> None:
+        if not cond:
+            raise ManifestError(self.at + msg)
+
+    def name(self, value, path: str) -> None:
+        try:
+            ident(value)
+        except ManifestError as e:
+            raise ManifestError(f"{self.at}{path}: {e}") from None
+
+    def col(self, obj, key: str, path: str) -> None:
+        self.need(isinstance(obj, dict) and isinstance(obj.get(key), str), f"{path}.{key} is required")
+        self.name(obj[key], f"{path}.{key}")
+
+    def cols(self, obj, key: str, path: str) -> None:
+        self.need(isinstance(obj, dict) and isinstance(obj.get(key), list) and obj[key],
+                  f"{path}.{key} must be a non-empty list")
+        for value in obj[key]:
+            self.name(value, f"{path}.{key}")
+
+    def divisor(self, obj: dict, path: str) -> None:
+        div = obj.get("divide_by")
+        self.need(div is None or (type(div) is int and div > 0), f"{path}.divide_by must be a positive integer")
+
+
+def check_sheet(sheet, origin: str) -> dict:
+    """Refuse a sheet the generator cannot turn into sound SQL, naming the field at fault.
+
+    Every name of a sheet ends up in the SQL: each one goes through ident(). A provisional
+    sheet is written in the conversation, so this is the only guard between it and the SQL.
+    Returns a copy with the optional parts filled in.
+    """
+    if not isinstance(sheet, dict):
+        raise ManifestError("a sheet must be an object")
+    sheet = json.loads(json.dumps(sheet))
+    c = _Checker(sheet.get("sku"))
+    c.need(isinstance(sheet.get("sku"), str) and _SKU.match(sheet["sku"]),
+           "sku must be lowercase letters, digits, - or _")
+    c.need(sheet.get("status") in _STATUSES, f"status must be one of {', '.join(_STATUSES)}")
+    c.need((sheet["status"] == "provisional") == (origin == "manifest"),
+           "status provisional is for a sheet written in the manifest, and only for it")
+    c.need(type(sheet.get("sheet_version")) is int, "sheet_version must be an integer")
+    for k in ("date_column", "partition_column", "dedup_order"):
+        c.col(sheet.get("source"), k, "source")
+    _check_hierarchy(c, sheet)
+    _check_stats(c, sheet)
+    _check_lookups(c, sheet)
+    _check_conversions(c, sheet)
+    w = sheet.get("recompute_window_days") or {}
+    for k in ("stats", "conversions"):
+        c.need(type(w.get(k)) is int and 1 <= w[k] <= 400, f"recompute_window_days.{k} must be 1 to 400")
+    return sheet
+
+
+def _check_hierarchy(c: _Checker, sheet: dict) -> None:
+    h = sheet.get("hierarchy")
+    c.need(isinstance(h, dict) and "account" in h and "campaign" in h,
+           "hierarchy.account and hierarchy.campaign are required")
+    for lv, spec in h.items():
+        c.need(lv in LEVELS, f"hierarchy.{lv}: levels are {', '.join(LEVELS)}")
+        c.col(spec, "id", f"hierarchy.{lv}")
+        if "name" in spec:
+            c.col(spec, "name", f"hierarchy.{lv}")
+
+
+def _check_stats(c: _Checker, sheet: dict) -> None:
+    st = sheet.get("stats") or {}
+    c.col(st, "table", "stats")
+    c.cols(st, "grain", "stats")
+    m = st.get("metrics") or {}
+    for k in ("spend", "clicks", "impressions"):
+        c.col(m.get(k), "column", f"stats.metrics.{k}")
+        c.divisor(m[k], f"stats.metrics.{k}")
+
+    cur = sheet.get("currency") or {}
+    c.col(cur, "column", "currency")
+    if "table" in cur:
+        c.col(cur, "table", "currency")
+        c.col(cur, "latest_by", "currency")
+        j = cur.get("join")
+        c.need(isinstance(j, dict) and len(j) == 1,
+               "currency.join must be {<column of the currency table>: <account id column>}")
+        (key, target), = j.items()
+        c.name(key, "currency.join")
+        c.need(target == sheet["hierarchy"]["account"]["id"], "currency.join must point at hierarchy.account.id")
+
+    if sheet.get("campaign_stats") is not None:
+        c.col(sheet["campaign_stats"], "table", "campaign_stats")
+        c.cols(sheet["campaign_stats"], "grain", "campaign_stats")
+    res = sheet.setdefault("campaign_residual", {"enabled": False})
+    c.need(isinstance(res, dict) and isinstance(res.get("enabled"), bool),
+           "campaign_residual.enabled must be true or false")
+    if res["enabled"]:
+        c.need(sheet.get("campaign_stats") is not None and finest(sheet) != "campaign",
+               "campaign_residual needs campaign_stats and a level below campaign")
+
+
+def _check_lookups(c: _Checker, sheet: dict) -> None:
+    lookups = sheet.setdefault("lookups", {})
+    c.need(isinstance(lookups, dict), "lookups must be {<table>: [lookup, ...]}")
+    for table, lks in lookups.items():
+        c.name(table, "lookups")
+        c.need(isinstance(lks, list) and lks, f"lookups.{table} must be a non-empty list")
+        aliases = set()
+        for i, lk in enumerate(lks):
+            p = f"lookups.{table}[{i}]"
+            for k in ("table", "on", "key", "latest_by"):
+                c.col(lk, k, p)
+            c.need(isinstance(lk.get("columns"), dict) and lk["columns"], f"{p}.columns must be {{alias: column}}")
+            c.need(lk["key"] not in lk["columns"], f"{p}.key cannot be one of its own columns")
+            for alias, src in lk["columns"].items():
+                c.name(alias, f"{p}.columns")
+                c.name(src, f"{p}.columns.{alias}")
+                c.need(not alias.startswith("_quanti"), f"{p}.columns: alias {alias} is reserved")
+                c.need(alias not in aliases, f"{p}.columns: alias {alias} given twice")
+                aliases.add(alias)
+            c.need(isinstance(lk.setdefault("partitioned", False), bool), f"{p}.partitioned must be true or false")
+
+
+def _check_conversions(c: _Checker, sheet: dict) -> None:
+    cv = sheet.get("conversions")
+    c.need(isinstance(cv, dict) and cv.get("shape") in _SHAPES,
+           f"conversions.shape must be one of {', '.join(_SHAPES)}")
+    pd = cv.setdefault("purchase_default", [])
+    if cv.get("residual"):
+        c.col(cv["residual"], "table", "conversions.residual")
+        c.cols(cv["residual"], "grain", "conversions.residual")
+        c.need(cv["shape"] in ("rows", "columns") and finest(sheet) != "campaign",
+               "conversions.residual needs the rows or columns shape and a level below campaign")
+    if cv["shape"] == "rows":
+        c.col(cv, "table", "conversions")
+        c.cols(cv, "grain", "conversions")
+        for k in ("conversion_id", "conversion_name", "conversions", "conversions_value"):
+            c.col(cv, k, "conversions")
+        if isinstance(pd, dict):
+            c.col(pd, "category_column", "conversions.purchase_default")
+            c.need(isinstance(pd.get("category_values"), list),
+                   "conversions.purchase_default.category_values must be a list")
+            return
+    elif cv["shape"] == "child_rows":
+        c.col(cv.get("parent"), "table", "conversions.parent")
+        c.cols(cv["parent"], "grain", "conversions.parent")
+        for part in ("counts", "values"):
+            for k in ("table", "action_column", "value_column"):
+                c.col(cv.get(part), k, f"conversions.{part}")
+    elif cv["shape"] == "columns":
+        _check_actions(c, cv)
+    c.need(isinstance(pd, list) and all(isinstance(v, str) and v for v in pd),
+           "conversions.purchase_default must be a list of action ids")
+    c.need(cv["shape"] != "none" or not pd, "conversions.purchase_default must be empty when no conversion is read")
+
+
+def _check_actions(c: _Checker, cv: dict) -> None:
+    if "table" in cv:
+        c.col(cv, "table", "conversions")
+        c.cols(cv, "grain", "conversions")
+    acts = cv.get("actions")
+    c.need(isinstance(acts, list) and acts, "conversions.actions must be a non-empty list")
+    ids = set()
+    for i, a in enumerate(acts):
+        p = f"conversions.actions[{i}]"
+        c.need(isinstance(a, dict) and isinstance(a.get("id"), str) and a["id"], f"{p}.id is required")
+        c.need(a["id"] not in ids, f"{p}.id {a['id']} given twice")
+        ids.add(a["id"])
+        c.col(a, "count", p)
+        if a.get("value") is not None:
+            c.col(a["value"], "column", f"{p}.value")
+            c.divisor(a["value"], f"{p}.value")
+    pd = cv["purchase_default"]
+    c.need(isinstance(pd, list) and set(pd) <= ids, "conversions.purchase_default must list action ids of the sheet")
 
 
 def canonical(manifest: dict) -> dict:
@@ -147,20 +383,49 @@ def canonical(manifest: dict) -> dict:
                       key=lambda r: key(r, ("connector", "match_kind", "match_value", "valid_from")))
     brand = sorted((dated(r) for r in rules.get("brand_country") or []),
                    key=lambda r: key(r, ("connector", "account_id", "valid_from")))
-    return {"sources": sources, "rules": {"purchase": purchase, "brand_country": brand}}
+    return {"sources": sources, "sheets": _canonical_sheets(manifest.get("sheets")),
+            "rules": {"purchase": purchase, "brand_country": brand}}
 
 
-def rebuild_query() -> str:
+def _canonical_sheets(raw) -> dict:
+    """{sku: sheet}. Read back from the warehouse, sheets come as [{connector, sheet: JSON text}]."""
+    if not raw:
+        return {}
+    if isinstance(raw, list):
+        raw = {r["connector"]: r["sheet"] for r in raw}
+    out = {}
+    for sku, sheet in raw.items():
+        if isinstance(sheet, str):
+            try:
+                sheet = json.loads(sheet)
+            except ValueError:
+                raise ManifestError(f"provisional sheet {sku!r} is not valid JSON") from None
+        out[sku] = sheet
+    return out
+
+
+def sheet_json(sheet: dict) -> str:
+    """How a provisional sheet is stored in llm_agg_manifest: one text per meaning."""
+    return json.dumps(sheet, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
+def rebuild_query(with_sheets: bool = True) -> str:
     """Read-only SELECT for execute_query: the manifest of the tables in place, as one JSON
-    cell. Default purchase rules (origin 'sheet') are left out: the sheets give them back."""
+    cell. Default purchase rules (origin 'sheet') are left out: the sheets give them back.
+    Tables built by 0.2.0 have no `sheet` column: read them with with_sheets=False."""
     r, m = T["llm_agg_rules"], T["llm_agg_manifest"]
+    sheets = (f"""  ARRAY(
+    SELECT AS STRUCT connector, ANY_VALUE(sheet) AS sheet
+    FROM {m} WHERE sheet IS NOT NULL GROUP BY connector ORDER BY connector
+  ) AS sheets,
+""" if with_sheets else "")
     return f"""SELECT TO_JSON_STRING(STRUCT(
   ARRAY(
     SELECT AS STRUCT connector, source_dataset AS dataset, connector_account_id,
       CAST(added_on AS STRING) AS added_on, tables
     FROM {m} ORDER BY connector, source_dataset
   ) AS sources,
-  STRUCT(
+{sheets}  STRUCT(
     ARRAY(
       SELECT AS STRUCT connector, match_kind, match_value, CAST(valid_from AS STRING) AS valid_from,
         CAST(valid_to AS STRING) AS valid_to, label
@@ -179,15 +444,22 @@ def rebuild_query() -> str:
 def required_tables(sheet: dict) -> list:
     cv = sheet["conversions"]
     tables = [sheet["stats"]["table"]]
-    tables += [cv[k]["table"] for k in ("parent", "counts", "values") if k in cv] or [cv["table"]]
+    if cv["shape"] == "child_rows":
+        tables += [cv[k]["table"] for k in ("parent", "counts", "values")]
+    elif cv["shape"] in ("rows", "columns"):
+        tables += [cv.get("table", sheet["stats"]["table"])]
     tables += [cv["residual"]["table"]] if cv.get("residual") else []
     tables += [sheet["currency"]["table"]] if "table" in sheet["currency"] else []
     tables += [sheet["campaign_stats"]["table"]] if sheet["campaign_residual"]["enabled"] else []
-    return tables
+    tables += [lk["table"] for lks in sheet["lookups"].values() for lk in lks]
+    return list(dict.fromkeys(tables))
 
 
 def has_campaign_stats(src: dict, sheet: dict) -> bool:
-    """Optional when there is no residual: it only feeds the checks."""
+    """Optional when there is no residual: it only feeds the checks. Pointless when the
+    platform reports at campaign level: the checks would compare a table with itself."""
+    if sheet.get("campaign_stats") is None or finest(sheet) == "campaign":
+        return False
     tables = src.get("tables")
     return tables is None or sheet["campaign_stats"]["table"] in tables
 
@@ -281,6 +553,51 @@ def _src(ds: str, table: str) -> str:
     return f"{ident(ds)}.{ident(table)}"
 
 
+def _from(sheet: dict, ds: str, table: str, where: str) -> str:
+    """A source table, with the columns its lookups bring from dimension tables.
+
+    Some platforms put only the finest ID on a report row (TikTok, LinkedIn): the parent
+    IDs and the names live in history tables. A lookup joins the latest row of one of them;
+    a later lookup can key on a column an earlier one brought. Without lookups: the table.
+    """
+    lks = sheet["lookups"].get(table)
+    if not lks:
+        return _src(ds, table)
+    sel, joins, brought = ["b.*"], [], {}
+    for i, lk in enumerate(lks):
+        a = f"l{i}"
+        key = brought.get(lk["key"], f"b.{lk['key']}")
+        # Sorted: a sheet read back from the warehouse has its keys sorted (sheet_json),
+        # and must give the same SQL as the one written in the conversation.
+        aliases = sorted(lk["columns"])
+        cols = ", ".join(f"{lk['columns'][alias]} AS {alias}" for alias in aliases)
+        part = f"{sheet['source']['partition_column']} >= DATE '{OPEN_START}'" if lk["partitioned"] else "TRUE"
+        joins.append(
+            f"  LEFT JOIN (\n    SELECT CAST({lk['on']} AS STRING) AS _key, {cols}\n"
+            f"    FROM {_src(ds, lk['table'])} WHERE {part}\n"
+            f"    QUALIFY ROW_NUMBER() OVER (PARTITION BY {lk['on']} ORDER BY {lk['latest_by']} DESC) = 1\n"
+            f"  ) {a} ON {a}._key = CAST({key} AS STRING)")
+        for alias in aliases:
+            sel.append(f"{a}.{alias}")
+            brought[alias] = f"{a}.{alias}"
+    return (f"(\n  SELECT {', '.join(sel)}\n  FROM {_src(ds, table)} b\n" + "\n".join(joins)
+            + f"\n  WHERE {where}\n)")
+
+
+def _id(h: dict, k: str, prefix: str = "") -> str:
+    return f"CAST({prefix}{h[k]['id']} AS STRING)" if k in h else "CAST(NULL AS STRING)"
+
+
+def _name(h: dict, k: str) -> str:
+    return f"ANY_VALUE({h[k]['name']})" if k in h and h[k].get("name") else "CAST(NULL AS STRING)"
+
+
+def _read_cols(h: dict, levels=LEVELS, names: bool = False) -> list:
+    """Source columns of the levels the platform has."""
+    cols = [h[k]["id"] for k in levels if k in h]
+    return cols + ([h[k]["name"] for k in levels if k in h and h[k].get("name")] if names else [])
+
+
 def _dedup(sheet: dict, grain: list) -> str:
     order = sheet["source"]["dedup_order"]
     return f"QUALIFY ROW_NUMBER() OVER (PARTITION BY {', '.join(grain)} ORDER BY {order} DESC) = 1"
@@ -300,16 +617,18 @@ def camp_query(sheet: dict, ds: str, where: str) -> str:
     """Campaign totals per day: residual base and reference of the checks."""
     h, cs, m = sheet["hierarchy"], sheet["campaign_stats"], sheet["stats"]["metrics"]
     d = sheet["source"]["date_column"]
-    cols = [d, h["account"]["id"], h["account"]["name"], h["campaign"]["id"], h["campaign"]["name"]]
+    cols = [d]
+    for k in ("account", "campaign"):
+        cols += [h[k]["id"]] + ([h[k]["name"]] if h[k].get("name") else [])
     cols += [m[k]["column"] for k in ("spend", "clicks", "impressions")]
     return (
         f"WITH raw AS (\n"
-        f"  SELECT {', '.join(cols)} FROM {_src(ds, cs['table'])}\n"
+        f"  SELECT {', '.join(dict.fromkeys(cols))} FROM {_from(sheet, ds, cs['table'], where)}\n"
         f"  WHERE {where}\n  {_dedup(sheet, cs['grain'])}\n)\n"
         f"SELECT {d} AS date, CAST({h['account']['id']} AS STRING) AS account_id,\n"
-        f"  ANY_VALUE({h['account']['name']}) AS account_name,\n"
+        f"  {_name(h, 'account')} AS account_name,\n"
         f"  CAST({h['campaign']['id']} AS STRING) AS campaign_id,\n"
-        f"  ANY_VALUE({h['campaign']['name']}) AS campaign_name,\n"
+        f"  {_name(h, 'campaign')} AS campaign_name,\n"
         f"  {_sum(m['spend'], 'spend')} AS spend, {_sum(m['clicks'], 'n')} AS clicks,\n"
         f"  {_sum(m['impressions'], 'n')} AS impressions\n"
         f"FROM raw GROUP BY 1, 2, 4"
@@ -321,11 +640,10 @@ def _currency_cte(sheet: dict, ds: str) -> tuple:
     cur = sheet["currency"]
     if "table" not in cur:
         return "", f"ANY_VALUE({cur['column']})", ""
-    jid = cur["join"]["id"]
-    cte = (f"cur AS (\n  SELECT CAST(id AS STRING) AS account_id, {cur['column']} AS currency\n"
+    (key, _), = cur["join"].items()  # {column of the currency table: account id}, checked
+    cte = (f"cur AS (\n  SELECT CAST({key} AS STRING) AS account_id, {cur['column']} AS currency\n"
            f"  FROM {_src(ds, cur['table'])}\n  WHERE TRUE\n"
-           f"  QUALIFY ROW_NUMBER() OVER (PARTITION BY id ORDER BY {cur['latest_by']} DESC) = 1\n),\n")
-    assert jid == sheet["hierarchy"]["account"]["id"], "currency joins on the account id"
+           f"  QUALIFY ROW_NUMBER() OVER (PARTITION BY {key} ORDER BY {cur['latest_by']} DESC) = 1\n),\n")
     return cte, "CAST(NULL AS STRING)", "LEFT JOIN cur ON cur.account_id = s.account_id"
 
 
@@ -333,18 +651,17 @@ def stats_query(sheet: dict, ds: str, where: str, camp_ref: str, known_ref: str 
     h, st, m = sheet["hierarchy"], sheet["stats"], sheet["stats"]["metrics"]
     d = sheet["source"]["date_column"]
     cur_cte, cur_col, cur_join = _currency_cte(sheet, ds)
-    lv = ["account", "campaign", "adgroup", "ad"]
-    cols = [d] + [h[k]["id"] for k in lv] + [h[k]["name"] for k in lv]
+    cols = [d] + _read_cols(h) + [h[k]["name"] for k in LEVELS if k in h and h[k].get("name")]
     cols += [m[k]["column"] for k in ("spend", "clicks", "impressions")]
     if "column" in sheet["currency"] and "table" not in sheet["currency"]:
         cols.append(sheet["currency"]["column"])
-    ids = ",\n    ".join(f"CAST({h[k]['id']} AS STRING) AS {k}_id" for k in lv)
-    names = ",\n    ".join(f"ANY_VALUE({h[k]['name']}) AS {k}_name" for k in lv)
+    ids = ",\n    ".join(f"{_id(h, k)} AS {k}_id" for k in LEVELS)
+    names = ",\n    ".join(f"{_name(h, k)} AS {k}_name" for k in LEVELS)
     sql = (
         f"WITH {cur_cte}raw AS (\n"
-        f"  SELECT {', '.join(cols)} FROM {_src(ds, st['table'])}\n"
+        f"  SELECT {', '.join(dict.fromkeys(cols))} FROM {_from(sheet, ds, st['table'], where)}\n"
         f"  WHERE {where}\n  {_dedup(sheet, st['grain'])}\n),\n"
-        f"ads AS (\n  SELECT {d} AS date,\n    {ids},\n    'ad' AS level,\n    {names},\n"
+        f"ads AS (\n  SELECT {d} AS date,\n    {ids},\n    {lit(finest(sheet))} AS level,\n    {names},\n"
         f"    {cur_col} AS currency,\n"
         f"    {_sum(m['spend'], 'spend')} AS spend, {_sum(m['clicks'], 'n')} AS clicks,\n"
         f"    {_sum(m['impressions'], 'n')} AS impressions\n"
@@ -354,9 +671,13 @@ def stats_query(sheet: dict, ds: str, where: str, camp_ref: str, known_ref: str 
     if sheet["campaign_residual"]["enabled"]:
         sql += ",\n" + _residual_ctes(camp_ref, known_ref)
         final = "SELECT * FROM ads UNION ALL SELECT * FROM residual"
-    cols_out = ", ".join(f"s.{c}" if c != "currency" else
-                         ("COALESCE(cur.currency, s.currency) AS currency" if cur_join else "s.currency")
-                         for c in STAGE_STATS)
+    currency = "s.currency"
+    if cur_join:
+        currency = "COALESCE(cur.currency, s.currency) AS currency"
+    elif sheet["campaign_residual"]["enabled"]:
+        # Campaign rows have no currency column of their own: the account's ad rows give it.
+        currency = "COALESCE(s.currency, MAX(s.currency) OVER (PARTITION BY s.account_id)) AS currency"
+    cols_out = ", ".join(f"s.{c}" if c != "currency" else currency for c in STAGE_STATS)
     return f"{sql},\nrows_ AS ({final})\nSELECT {cols_out}\nFROM rows_ s {cur_join}"
 
 
@@ -370,12 +691,12 @@ def _known_ad_camps(sheet: dict, ds: str, where: str, with_target: bool = True) 
     h, d = sheet["hierarchy"], sheet["stats"]
     src = (f"SELECT DISTINCT CAST({h['account']['id']} AS STRING) AS account_id,"
            f" CAST({h['campaign']['id']} AS STRING) AS campaign_id\n"
-           f"FROM {_src(ds, d['table'])} WHERE {where}")
+           f"FROM {_from(sheet, ds, d['table'], where)} WHERE {where}")
     if not with_target:  # preview: no target yet, read like a first full run
         return src
     return (f"{src}\nUNION DISTINCT\n"
             f"SELECT DISTINCT account_id, campaign_id FROM {T['llm_agg_ads_stats']}\n"
-            f"WHERE date >= DATE '{OPEN_START}' AND source_dataset = {lit(ds)} AND level = 'ad'")
+            f"WHERE date >= DATE '{OPEN_START}' AND source_dataset = {lit(ds)} AND level = {lit(finest(sheet))}")
 
 
 def _residual_ctes(camp_ref: str, known_ref: str) -> str:
@@ -408,20 +729,80 @@ def conv_query(sheet: dict, ds: str, where: str, known_ref: str = "") -> str:
         return _conv_child_rows(sheet, ds, where)
     if cv["shape"] == "rows":
         return _conv_rows(sheet, ds, where, known_ref)
-    raise ManifestError(f"unknown conversions shape {cv['shape']!r}")
+    if cv["shape"] == "columns":
+        return _conv_columns(sheet, ds, where, known_ref)
+    return _conv_none()
+
+
+def _conv_none() -> str:
+    """A platform whose conversions are not read: the same columns, no row."""
+    types = {"date": "DATE", "conversions": "FLOAT64", "conversions_value": "FLOAT64"}
+    cols = ", ".join(f"CAST(NULL AS {types.get(c, 'STRING')}) AS {c}" for c in STAGE_CONV)
+    return f"SELECT {cols}\nFROM UNNEST([1]) WHERE FALSE"
+
+
+def _actions(cv: dict) -> tuple:
+    """(source columns, UNNEST of one struct per declared action) for the columns shape."""
+    cols, structs = [], []
+    for a in cv["actions"]:
+        cols.append(a["count"])
+        value = "CAST(NULL AS FLOAT64)"
+        if a.get("value"):
+            cols.append(a["value"]["column"])
+            value = f"CAST({a['value']['column']} AS FLOAT64)"
+            if a["value"].get("divide_by"):
+                value += f" / {int(a['value']['divide_by'])}"
+        structs.append(f"STRUCT({lit(a['id'])} AS id, {lit(a.get('name') or a['id'])} AS name,"
+                       f" CAST({a['count']} AS FLOAT64) AS n, {value} AS v)")
+    return cols, "UNNEST([\n    " + ",\n    ".join(structs) + "\n  ]) a"
+
+
+_ACTION_MEASURES = ("a.id AS conversion_id, ANY_VALUE(a.name) AS conversion_name,"
+                    " CAST(NULL AS STRING) AS conversion_category,\n"
+                    "    SUM(IFNULL(a.n, 0)) AS conversions, SUM(a.v) AS conversions_value")
+
+
+def _conv_columns(sheet: dict, ds: str, where: str, known_ref: str = "") -> str:
+    """Conversions as columns of a report row (TikTok, Criteo, Pinterest, LinkedIn...): each
+    declared column becomes a conversion action, so the purchase rule picks columns."""
+    h, cv, d = sheet["hierarchy"], sheet["conversions"], sheet["source"]["date_column"]
+    table = cv.get("table", sheet["stats"]["table"])
+    grain = cv.get("grain", sheet["stats"]["grain"])
+    acols, unnest = _actions(cv)
+    cols = [d] + _read_cols(h) + acols
+    ids = ", ".join(f"{_id(h, k)} AS {k}_id" for k in LEVELS)
+    sql = (
+        f"WITH raw AS (\n  SELECT {', '.join(dict.fromkeys(cols))} FROM {_from(sheet, ds, table, where)}\n"
+        f"  WHERE {where}\n  {_dedup(sheet, grain)}\n),\n"
+        f"ad AS (\n  SELECT {d} AS date, {ids}, {lit(finest(sheet))} AS level,\n    {_ACTION_MEASURES}\n"
+        f"  FROM raw, {unnest}\n  GROUP BY 1, 2, 3, 4, 5, 6, 7\n"
+        "  HAVING SUM(IFNULL(a.n, 0)) != 0 OR SUM(IFNULL(a.v, 0)) != 0\n)"
+    )
+    if not cv.get("residual"):
+        return sql + "\nSELECT * FROM ad"
+    r = cv["residual"]
+    acc, cmp = h["account"]["id"], h["campaign"]["id"]
+    camp = (
+        f"craw AS (\n  SELECT {', '.join(dict.fromkeys([d, acc, cmp] + acols))}"
+        f" FROM {_from(sheet, ds, r['table'], where)}\n"
+        f"  WHERE {where}\n  {_dedup(sheet, r['grain'])}\n),\n"
+        f"camp AS (\n  SELECT {d} AS date, CAST({acc} AS STRING) AS account_id, CAST({cmp} AS STRING) AS campaign_id,\n"
+        f"    {_ACTION_MEASURES}\n  FROM craw, {unnest}\n  GROUP BY 1, 2, 3, 4\n),\n"
+    )
+    return (sql + ",\n" + _conv_residual(sheet, ds, where, known_ref, camp)
+            + "\nSELECT * FROM ad UNION ALL SELECT * FROM residual")
 
 
 def _ids_select(h: dict, prefix: str = "") -> str:
-    return ", ".join(f"CAST({prefix}{h[k]['id']} AS STRING) AS {k}_id"
-                     for k in ("account", "campaign", "adgroup", "ad"))
+    return ", ".join(f"{_id(h, k, prefix)} AS {k}_id" for k in LEVELS)
 
 
 def _conv_child_rows(sheet: dict, ds: str, where: str) -> str:
     h, cv, d = sheet["hierarchy"], sheet["conversions"], sheet["source"]["date_column"]
     p, n, v = cv["parent"], cv["counts"], cv["values"]
-    parent_cols = ["_quanti_id", "_quanti_date", d] + [h[k]["id"] for k in ("account", "campaign", "adgroup", "ad")]
+    parent_cols = ["_quanti_id", "_quanti_date", d] + _read_cols(h)
     if d in ("_quanti_id", "_quanti_date"):
-        parent_cols = ["_quanti_id", "_quanti_date"] + [h[k]["id"] for k in ("account", "campaign", "adgroup", "ad")]
+        parent_cols = ["_quanti_id", "_quanti_date"] + _read_cols(h)
 
     def child(alias: str, spec: dict) -> str:
         return (f"{alias} AS (\n  SELECT _quanti_id, _quanti_date, {spec['action_column']} AS action,"
@@ -430,7 +811,7 @@ def _conv_child_rows(sheet: dict, ds: str, where: str) -> str:
                 f" ORDER BY {sheet['source']['dedup_order']} DESC) = 1\n)")
 
     return (
-        f"WITH parent AS (\n  SELECT {', '.join(parent_cols)} FROM {_src(ds, p['table'])}\n"
+        f"WITH parent AS (\n  SELECT {', '.join(dict.fromkeys(parent_cols))} FROM {_from(sheet, ds, p['table'], where)}\n"
         f"  WHERE {where}\n  {_dedup(sheet, p['grain'])}\n),\n"
         f"{child('cnt', n)},\n{child('val', v)},\n"
         "pairs AS (\n"
@@ -438,7 +819,7 @@ def _conv_child_rows(sheet: dict, ds: str, where: str) -> str:
         "    COALESCE(n.action, v.action) AS action, n.value AS cnt, v.value AS val\n"
         "  FROM cnt n FULL JOIN val v\n"
         "    ON n._quanti_id = v._quanti_id AND n._quanti_date = v._quanti_date AND n.action = v.action\n)\n"
-        f"SELECT p.{d} AS date, {_ids_select(h, 'p.')}, 'ad' AS level,\n"
+        f"SELECT p.{d} AS date, {_ids_select(h, 'p.')}, {lit(finest(sheet))} AS level,\n"
         "  x.action AS conversion_id, x.action AS conversion_name,\n"
         "  CAST(NULL AS STRING) AS conversion_category,\n"
         "  SUM(IFNULL(x.cnt, 0)) AS conversions, SUM(IFNULL(x.val, 0)) AS conversions_value\n"
@@ -451,15 +832,16 @@ def _conv_raw(sheet: dict, ds: str, where: str, table: str, grain: list, levels:
     """Deduplicated source rows: QUALIFY runs after GROUP BY, so it gets its own step."""
     h, cv, d = sheet["hierarchy"], sheet["conversions"], sheet["source"]["date_column"]
     cat = _category_column(cv)
-    cols = [d] + [h[k]["id"] for k in levels] + [cv["conversion_id"], cv["conversion_name"],
-                                                cv["conversions"], cv["conversions_value"]]
+    cols = [d] + _read_cols(h, levels) + [cv["conversion_id"], cv["conversion_name"],
+                                          cv["conversions"], cv["conversions_value"]]
     cols += [cat] if cat else []
-    return (f"SELECT {', '.join(dict.fromkeys(cols))} FROM {_src(ds, table)}\n"
+    return (f"SELECT {', '.join(dict.fromkeys(cols))} FROM {_from(sheet, ds, table, where)}\n"
             f"  WHERE {where}\n  {_dedup(sheet, grain)}")
 
 
 def _category_column(cv: dict):
-    return cv["purchase_default"].get("category_column") if isinstance(cv["purchase_default"], dict) else None
+    pd = cv.get("purchase_default")
+    return pd.get("category_column") if isinstance(pd, dict) else None
 
 
 def _conv_measures(cv: dict) -> str:
@@ -471,10 +853,9 @@ def _conv_measures(cv: dict) -> str:
 
 def _conv_rows(sheet: dict, ds: str, where: str, known_ref: str) -> str:
     h, cv, d = sheet["hierarchy"], sheet["conversions"], sheet["source"]["date_column"]
-    levels = ["account", "campaign", "adgroup", "ad"]
     sql = (
-        f"WITH raw AS (\n  {_conv_raw(sheet, ds, where, cv['table'], cv['grain'], levels)}\n),\n"
-        f"ad AS (\n  SELECT {d} AS date, {_ids_select(h)}, 'ad' AS level,\n"
+        f"WITH raw AS (\n  {_conv_raw(sheet, ds, where, cv['table'], cv['grain'], LEVELS)}\n),\n"
+        f"ad AS (\n  SELECT {d} AS date, {_ids_select(h)}, {lit(finest(sheet))} AS level,\n"
         f"    CAST({cv['conversion_id']} AS STRING) AS conversion_id,\n    {_conv_measures(cv)}\n"
         f"  FROM raw GROUP BY 1, 2, 3, 4, 5, 6, 7\n)"
     )
@@ -483,23 +864,27 @@ def _conv_rows(sheet: dict, ds: str, where: str, known_ref: str) -> str:
     return sql + ",\n" + _conv_residual(sheet, ds, where, known_ref) + "\nSELECT * FROM ad UNION ALL SELECT * FROM residual"
 
 
-def _conv_residual(sheet: dict, ds: str, where: str, known_ref: str) -> str:
+def _conv_residual(sheet: dict, ds: str, where: str, known_ref: str, camp: str = "") -> str:
+    """Conversions of the campaign part no ad row carries. `camp` gives the campaign totals
+    per day and action (craw + camp CTEs); by default, read from rows like Google's."""
     h, cv, d = sheet["hierarchy"], sheet["conversions"], sheet["source"]["date_column"]
     r, st = cv["residual"], sheet["stats"]
     acc, cmp = h["account"]["id"], h["campaign"]["id"]
-    return (
+    camp = camp or (
         f"craw AS (\n  {_conv_raw(sheet, ds, where, r['table'], r['grain'], ['account', 'campaign'])}\n),\n"
         f"camp AS (\n  SELECT {d} AS date, CAST({acc} AS STRING) AS account_id,"
         f" CAST({cmp} AS STRING) AS campaign_id,\n"
         f"    CAST({cv['conversion_id']} AS STRING) AS conversion_id,\n    {_conv_measures(cv)}\n"
-        f"  FROM craw GROUP BY 1, 2, 3, 4\n),\n"
+        f"  FROM craw GROUP BY 1, 2, 3, 4\n),\n")
+    return (
+        camp +
         f"ad_days AS (\n  SELECT DISTINCT {d} AS date, CAST({acc} AS STRING) AS account_id,"
         f" CAST({cmp} AS STRING) AS campaign_id\n"
-        f"  FROM {_src(ds, st['table'])}\n  WHERE {where}\n),\n"
+        f"  FROM {_from(sheet, ds, st['table'], where)}\n  WHERE {where}\n),\n"
         + (f"camps_with_ads AS (SELECT account_id, campaign_id FROM {known_ref}),\n" if known_ref else
            "camps_with_ads AS (\n  SELECT account_id, campaign_id FROM ad_days\n  UNION DISTINCT\n"
            f"  SELECT account_id, campaign_id FROM {T['llm_agg_ads_stats']}\n"
-           f"  WHERE date >= DATE '{OPEN_START}' AND source_dataset = {lit(ds)} AND level = 'ad'\n),\n") +
+           f"  WHERE date >= DATE '{OPEN_START}' AND source_dataset = {lit(ds)} AND level = {lit(finest(sheet))}\n),\n") +
         "ad_camp AS (\n  SELECT date, account_id, campaign_id, conversion_id, SUM(conversions) AS conversions,\n"
         "    SUM(conversions_value) AS conversions_value\n  FROM ad GROUP BY 1, 2, 3, 4\n),\n"
         "residual AS (\n"
@@ -562,7 +947,7 @@ def stats_block(sheet: dict, src: dict) -> str:
     camp = (f"    CREATE OR REPLACE TEMP TABLE _camp AS\n{_indent(camp_query(sheet, ds, where), 4)};\n"
             f"    CREATE OR REPLACE TEMP TABLE _ad_camps AS\n{_indent(_known_ad_camps(sheet, ds, where), 4)};\n"
             if with_camp else "")
-    checks = stats_checks(sku, ds) if with_camp else freshness_check(sku, ds)
+    checks = stats_checks(sku, ds, finest(sheet)) if with_camp else freshness_check(sku, ds)
     return f"""
   -- {sku} · {ds} · statistics
   BEGIN
@@ -615,11 +1000,12 @@ def freshness_check(sku: str, ds: str) -> str:
     ])
 
 
-def stats_checks(sku: str, ds: str) -> str:
+def stats_checks(sku: str, ds: str, level: str = "ad") -> str:
+    rows = f"(SELECT DISTINCT date, account_id, campaign_id FROM _stats WHERE level = {lit(level)}) a\n"
     missing = ("(SELECT COUNT(*) FROM _camp c\n"
                "  JOIN _ad_camps w\n"
                "    ON w.account_id = c.account_id AND w.campaign_id = c.campaign_id\n"
-               "  LEFT JOIN (SELECT DISTINCT date, account_id, campaign_id FROM _stats WHERE level = 'ad') a\n"
+               f"  LEFT JOIN {rows}"
                "    ON a.date = c.date AND a.account_id = c.account_id AND a.campaign_id = c.campaign_id\n"
                "  WHERE a.date IS NULL AND c.spend != 0)")
     # Both sides on the same campaign-days: those the campaign report covers and the
@@ -628,7 +1014,7 @@ def stats_checks(sku: str, ds: str) -> str:
     covered = ("FROM _camp c\n"
                "  LEFT JOIN _ad_camps w\n"
                "    ON w.account_id = c.account_id AND w.campaign_id = c.campaign_id\n"
-               "  LEFT JOIN (SELECT DISTINCT date, account_id, campaign_id FROM _stats WHERE level = 'ad') a\n"
+               f"  LEFT JOIN {rows}"
                "    ON a.date = c.date AND a.account_id = c.account_id AND a.campaign_id = c.campaign_id\n"
                "  WHERE a.date IS NOT NULL OR w.campaign_id IS NULL")
     ref = f"(SELECT SUM(c.spend) {covered})"
@@ -700,15 +1086,19 @@ def _ddl(name: str) -> str:
     return f"  CREATE TABLE IF NOT EXISTS {T[name]} (\n    {cols}\n  ){opts};"
 
 
-def _manifest_rows(sources: list, sheets: dict) -> str:
+def _manifest_rows(sources: list, sheets: dict, provisional: dict) -> str:
+    """One row per source. A provisional sheet is written whole, as given in the manifest:
+    rebuild_query reads it back, so the tables in place can always be regenerated."""
     rows = []
     for s in sources:
         sh = sheets[s["connector"]]
+        raw = provisional.get(s["connector"])
         rows.append("(" + ", ".join([lit(s["connector"]), lit(s["dataset"]),
                                      lit(s.get("connector_account_id")), str(int(sh["sheet_version"])),
                                      lit(sh["status"]), lit(GENERATOR_VERSION),
                                      dlit(s.get("added_on"), OPEN_START),
-                                     "[" + ", ".join(lit(t) for t in s.get("tables") or []) + "]"]) + ")")
+                                     "[" + ", ".join(lit(t) for t in s.get("tables") or []) + "]",
+                                     lit(sheet_json(raw)) if raw is not None else "NULL"]) + ")")
     return _unnest("llm_agg_manifest", rows)
 
 
@@ -776,11 +1166,17 @@ def report() -> str:
     AND r.account_id = f.account_id AND f.date BETWEEN r.valid_from AND r.valid_to;"""
 
 
-def procedure(manifest: dict, sheets: dict) -> str:
+def _prepare(manifest: dict, shipped: dict) -> tuple:
+    """(canonical manifest, every sheet it uses, sorted sources, connectors, purchase rules)."""
     manifest = canonical(manifest)
+    sheets = all_sheets(manifest, shipped)
     sources = validate(manifest, sheets)
     connectors = sorted({s["connector"] for s in sources})
-    rules = purchase_rules(manifest, sheets, connectors)
+    return manifest, sheets, sources, connectors, purchase_rules(manifest, sheets, connectors)
+
+
+def procedure(manifest: dict, shipped: dict) -> str:
+    manifest, sheets, sources, connectors, rules = _prepare(manifest, shipped)
     brand = (manifest.get("rules") or {}).get("brand_country") or []
     parts = [
         f"CREATE OR REPLACE PROCEDURE {C.DATASET}.{C.PROCEDURE}()",
@@ -791,11 +1187,13 @@ def procedure(manifest: dict, sheets: dict) -> str:
     ]
     parts += [_ddl(n) for n in C.INCREMENTAL]
     parts.append(f"  CREATE OR REPLACE TABLE {T['llm_agg_rules']} AS\n  {rules_rows(rules, brand)};")
-    parts.append(f"  CREATE OR REPLACE TABLE {T['llm_agg_manifest']} AS\n  {_manifest_rows(sources, sheets)};")
+    parts.append(f"  CREATE OR REPLACE TABLE {T['llm_agg_manifest']} AS\n"
+                 f"  {_manifest_rows(sources, sheets, manifest['sheets'])};")
     for s in sources:
         sheet = sheets[s["connector"]]
         parts.append(stats_block(sheet, s))
-        parts.append(conv_block(sheet, s))
+        if sheet["conversions"]["shape"] != "none":
+            parts.append(conv_block(sheet, s))
     parts.append(finalize(rules, connectors))
     parts.append("END")
     return "\n".join(parts) + "\n"
@@ -803,35 +1201,89 @@ def procedure(manifest: dict, sheets: dict) -> str:
 
 
 # region preview
-def preview(manifest: dict, sheets: dict, start: str, end: str) -> str:
+def _window(start: str, end: str) -> str:
+    return f"_quanti_date BETWEEN {dlit(start, start)} AND {dlit(end, end)}"
+
+
+def _preview_conv(sheet: dict, ds: str, where: str) -> str:
+    """Conversions read like a first full run: no target yet, so the residual looks at the
+    whole source history to know which campaigns have ads."""
+    all_days = f"_quanti_date >= DATE '{OPEN_START}'"
+    known = f"(\n{_known_ad_camps(sheet, ds, all_days, with_target=False)}\n)"
+    return known, conv_query(sheet, ds, where, known)
+
+
+def _grain_checks(sheet: dict, ds: str, where: str) -> str:
+    """What a wrong sheet looks like in the source, before any table exists.
+
+    grain_collisions: rows of one load sharing the declared grain with different metrics.
+    The grain misses a dimension (a device, a category...): deduplication would drop real
+    rows and spend would come out short. rows_without_campaign: a lookup that finds nothing.
+    """
+    st, h, m = sheet["stats"], sheet["hierarchy"], sheet["stats"]["metrics"]
+    key = list(dict.fromkeys(st["grain"] + [sheet["source"]["dedup_order"]]))
+    full = list(dict.fromkeys(key + [m[k]["column"] for k in ("spend", "clicks", "impressions")]))
+    return (f"(SELECT COUNT(DISTINCT TO_JSON_STRING(STRUCT({', '.join(full)})))\n"
+            f"    - COUNT(DISTINCT TO_JSON_STRING(STRUCT({', '.join(key)}))) AS grain_collisions,\n"
+            f"    COUNTIF({h['campaign']['id']} IS NULL) AS rows_without_campaign\n"
+            f"  FROM {_from(sheet, ds, st['table'], where)} WHERE {where})")
+
+
+def preview(manifest: dict, shipped: dict, start: str, end: str) -> str:
     """Read-only totals per source over [start, end], computed like the procedure."""
-    manifest = canonical(manifest)
-    sources = validate(manifest, sheets)
-    connectors = sorted({s["connector"] for s in sources})
-    rules = purchase_rules(manifest, sheets, connectors)
-    where = f"_quanti_date BETWEEN {dlit(start, start)} AND {dlit(end, end)}"
+    _, sheets, sources, _, rules = _prepare(manifest, shipped)
+    where = _window(start, end)
     selects = []
-    for i, s in enumerate(sources):
+    for s in sources:
         sheet, ds = sheets[s["connector"]], s["dataset"]
         camp = camp_query(sheet, ds, where) if has_campaign_stats(s, sheet) else \
-            "SELECT CAST(NULL AS NUMERIC) AS spend"
-        all_days = f"_quanti_date >= DATE '{OPEN_START}'"
-        known = f"(\n{_known_ad_camps(sheet, ds, all_days, with_target=False)}\n)"
+            "SELECT CAST(NULL AS STRING) AS account_id, CAST(NULL AS STRING) AS campaign_id, CAST(NULL AS NUMERIC) AS spend"
+        known, conv = _preview_conv(sheet, ds, where)
         stats = stats_query(sheet, ds, where, f"(\n{camp}\n)", known)
-        conv = conv_query(sheet, ds, where, known)
         is_p = purchase_expr(rules, s["connector"], "c")
+        # campaigns_without_ads_spend: spend of campaigns that never had an ad row (Performance
+        # Max, Pinterest catalog campaigns...). Not zero with the residual off = spend missing.
         selects.append(
             f"SELECT {lit(s['connector'])} AS connector, {lit(ds)} AS source_dataset,\n"
             "  st.spend, st.clicks, st.impressions, st.campaign_level_spend,\n"
-            "  cp.spend AS campaign_spend_all_days, cv.purchases, cv.purchase_value\n"
+            "  cp.spend AS campaign_spend_all_days, cp.spend_without_ads AS campaigns_without_ads_spend,\n"
+            "  cv.purchases, cv.purchase_value, q.grain_collisions, q.rows_without_campaign\n"
             "FROM (SELECT SUM(spend) AS spend, SUM(clicks) AS clicks, SUM(impressions) AS impressions,\n"
             "    SUM(IF(level = 'campaign', spend, 0)) AS campaign_level_spend\n"
             f"  FROM (\n{stats}\n)) st\n"
-            f"CROSS JOIN (SELECT SUM(spend) AS spend FROM (\n{camp}\n)) cp\n"
+            "CROSS JOIN (SELECT SUM(c.spend) AS spend, SUM(IF(k.campaign_id IS NULL, c.spend, 0)) AS spend_without_ads\n"
+            f"  FROM (\n{camp}\n) c\n  LEFT JOIN {known} k\n"
+            "    ON k.account_id = c.account_id AND k.campaign_id = c.campaign_id) cp\n"
             f"CROSS JOIN (SELECT SUM(IF({is_p}, conversions, 0)) AS purchases,\n"
             f"    SUM(IF({is_p}, conversions_value, 0)) AS purchase_value\n"
-            f"  FROM (\n{conv}\n) c) cv"
+            f"  FROM (\n{conv}\n) c) cv\n"
+            f"CROSS JOIN {_grain_checks(sheet, ds, where)} q"
         )
+    return "\nUNION ALL\n".join(selects) + "\n"
+
+
+def actions(manifest: dict, shipped: dict, start: str, end: str) -> str:
+    """Read-only: every conversion action of every source over [start, end], with its totals
+    and whether the purchase rule in force counts it. What the user picks purchases from."""
+    _, sheets, sources, _, rules = _prepare(manifest, shipped)
+    where = _window(start, end)
+    selects = []
+    for s in sources:
+        sheet, ds = sheets[s["connector"]], s["dataset"]
+        if sheet["conversions"]["shape"] == "none":
+            continue
+        _, conv = _preview_conv(sheet, ds, where)
+        is_p = purchase_expr(rules, s["connector"], "c")
+        selects.append(
+            f"SELECT {lit(s['connector'])} AS connector, {lit(ds)} AS source_dataset, c.conversion_id,\n"
+            "  ANY_VALUE(c.conversion_name) AS conversion_name,\n"
+            "  ANY_VALUE(c.conversion_category) AS conversion_category,\n"
+            "  ROUND(SUM(c.conversions), 1) AS conversions, ROUND(SUM(c.conversions_value), 2) AS conversions_value,\n"
+            f"  LOGICAL_OR({is_p}) AS counted_as_purchase\n"
+            f"FROM (\n{conv}\n) c\nGROUP BY c.conversion_id"
+        )
+    if not selects:
+        raise ManifestError("no source of the manifest reads conversions")
     return "\nUNION ALL\n".join(selects) + "\n"
 # endregion
 
@@ -844,25 +1296,30 @@ def _indent(text: str, n: int) -> str:
 def main() -> None:
     here = os.path.dirname(os.path.abspath(__file__))
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    if sys.argv[1:] == ["--rebuild-query"]:
-        sys.stdout.write(rebuild_query())
+    if sys.argv[1:2] == ["--rebuild-query"]:
+        if sys.argv[2:] not in ([], ["--without-sheets"]):
+            sys.exit("usage: generate.py --rebuild-query [--without-sheets]")
+        sys.stdout.write(rebuild_query(with_sheets=sys.argv[2:] == []))
         return
     ap.add_argument("manifest")
     ap.add_argument("--out", required=True)
     ap.add_argument("--sheets", default=os.path.join(here, "..", "connectors"))
-    ap.add_argument("--preview", nargs=2, metavar=("START", "END"))
+    mode = ap.add_mutually_exclusive_group()
+    mode.add_argument("--preview", nargs=2, metavar=("START", "END"))
+    mode.add_argument("--actions", nargs=2, metavar=("START", "END"))
     args = ap.parse_args()
     with open(args.manifest, encoding="utf-8") as f:
         manifest = json.load(f)
-    sheets = load_sheets(args.sheets)
-    os.makedirs(args.out, exist_ok=True)
     try:
-        if args.preview:
-            path = os.path.join(args.out, "preview.sql")
-            with open(path, "w", encoding="utf-8") as f:
-                f.write(preview(manifest, sheets, *args.preview))
-            print(path)
-            return
+        sheets = load_sheets(args.sheets)
+        os.makedirs(args.out, exist_ok=True)
+        for flag, name, build in (("preview", "preview.sql", preview), ("actions", "actions.sql", actions)):
+            if getattr(args, flag):
+                path = os.path.join(args.out, name)
+                with open(path, "w", encoding="utf-8") as f:
+                    f.write(build(manifest, sheets, *getattr(args, flag)))
+                print(path)
+                return
         sql = procedure(manifest, sheets)
     except ManifestError as e:
         sys.exit(f"manifest error: {e}")
