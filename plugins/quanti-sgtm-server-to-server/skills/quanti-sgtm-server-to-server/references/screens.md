@@ -34,7 +34,7 @@ Right click on the page → **Inspect** → **Network** tab → reload the page 
 Quanti domain in the filter box. Requests should be there with status 200. A screenshot of
 that list is enough.
 
-## Test the snippet in one browser only (step 9)
+## Test the snippet in one browser only (new address route, step B5)
 
 Chrome → right click → **Inspect** → **Network** → reload → right click on the `gtm.js`
 request → **Block request URL** → reload (the page has no GTM now) → **Console** tab →

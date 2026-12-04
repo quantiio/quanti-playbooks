@@ -21,6 +21,7 @@ def load(name):
 
 audit = load("audit_gtm_export")
 snippet = load("check_snippet")
+runbook = load("build_runbook")
 
 
 def export(name):
@@ -121,6 +122,40 @@ class CheckSnippet(unittest.TestCase):
         out = snippet.analyse("<html><script src='https://cdn.example.com/a.js'></script></html>")
         self.assertEqual(out["loaders"], [])
         self.assertIsNotNone(out["note"])
+
+
+class BuildRunbook(unittest.TestCase):
+    FACTS = {
+        "route": "same_address", "site": "www.example.com", "zone": "example.com",
+        "current_domain": "trk.example.com",
+        "records_before": [{"type": "CNAME", "name": "trk", "value": "edge.oldhost.io"}],
+        "switch_records": [{"type": "A", "name": "trk", "value": "203.0.113.7"},
+                           {"type": "AAAA", "name": "trk", "value": "2001:db8::7"}],
+        "txt_record": {"name": "_acme-challenge.trk", "value": "tok-123", "deadline": "2026-12-11"},
+        "inherited_paths": [{"path": "/abc123.js", "serves": "/gtm.js"}],
+        "people": {"dns": "IT team"},
+    }
+
+    def test_same_address_carries_exact_values(self):
+        out = runbook.build(self.FACTS)
+        for want in ("`203.0.113.7`", "`2001:db8::7`", "`tok-123`", "`edge.oldhost.io`", "`/abc123.js`", "IT team"):
+            self.assertIn(want, out)
+        self.assertIn("Do **not** change the A/AAAA", out)
+        self.assertNotIn("developer", out.lower().split("## steps")[0])  # no developer on this route
+
+    def test_unknown_values_are_marked(self):
+        out = runbook.build({"route": "same_address", "current_domain": "trk.example.com"})
+        self.assertIn("to be confirmed", out)
+
+    def test_new_address(self):
+        out = runbook.build({"route": "new_address", "quanti_domain": "k7p2.example.com",
+                             "current_domain": "trk.example.com", "people": {"developer": "Dev"}})
+        self.assertIn("`k7p2.example.com`", out)
+        self.assertIn("Dev deploys the new website snippet", out)
+
+    def test_route_required(self):
+        with self.assertRaises(ValueError):
+            runbook.build({"current_domain": "trk.example.com"})
 
 
 if __name__ == "__main__":

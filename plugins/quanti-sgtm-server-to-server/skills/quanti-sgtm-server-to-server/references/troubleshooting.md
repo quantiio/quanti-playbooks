@@ -4,7 +4,29 @@ Start with the symptom the user describes. Always prefer a rollback to a fix und
 pressure: the site must keep collecting while you look. The current host keeps running
 until the very end: it is the rollback.
 
+## Same address route: migration states (`check_migration`)
+
+- **`txt_not_visible` for a long time**: compare the record with `full_name`. Some DNS
+  editors add the zone themselves (`_acme-challenge.sstrk.client.com.client.com` is the
+  classic double), some want the value without quotes. One TXT per name is enough; an old
+  `_acme-challenge` value left by the current host does not block, as long as the new one
+  is there too.
+- **`failed`**: show `state_message`. `prepare_migration` again gives a new value (10
+  minutes after the failure); the TXT record must be updated with it.
+- **The TXT deadline passed** (7 days): `prepare_migration` again, new value.
+- **`not_switched` after the DNS change**: the change is not public yet, or the name still
+  has a CNAME next to the new records (a name cannot have both). Wait, then check again.
+- **The user changed the A/AAAA records before `ready`**: visitors who see the change get
+  no tag. Put the previous records back at once, then continue the preparation.
+- **The site lost its tags right after the switch**: a loading path of the current host
+  is not kept. Compare the page's loaders with `status` → `inherited_paths`, add the
+  missing one with `set_inherited_paths` (served within 5 minutes), or roll back the DNS
+  meanwhile.
+
 ## Rollback: which change to undo
+
+On the same address route, there is one change: put back the DNS records saved in the
+runbook. The rest of this section is for the new address route.
 
 The script and the server address are two independent changes. The script decides where
 `gtm.js` loads from; `server_container_url` decides where hits go. Undo the one at fault:
@@ -62,7 +84,7 @@ Up to 15 minutes is normal on first start. Beyond, the server goes to `error`: s
 
 - Open Preview **from Tag Manager**, never from an old link: an old link sends the hits to
   a session nobody watches.
-- The new server address must be in *Server container URLs* of the NEW container (step 6):
+- The new server address must be in *Server container URLs* of the NEW container (step B2, or A4):
   an import does not copy it.
 - `server_container_url` in the WEB workspace: `https://` + domain, no trailing slash, no
   path, and changed in **every** place step 3 found.
@@ -101,7 +123,7 @@ No, and never promise it. The paths of their server are specific to it, so publi
 lists do not recognise them, but some requests stay blockable on their parameters alone.
 Details: https://docs.quanti.io/server-side-tagging
 
-## The data dropped after the switch (step 11)
+## The data dropped after the switch (B7 or A7)
 
 1. Publish the previous WEB container version if the drop is clear and ongoing.
 2. Check the server container Preview: do GA4 requests arrive, do the tags fire?
