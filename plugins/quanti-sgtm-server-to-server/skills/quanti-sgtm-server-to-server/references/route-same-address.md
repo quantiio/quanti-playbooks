@@ -67,6 +67,9 @@ or the site loses all its tags at the switch.
 1. Take the loaders of step 3, or call `inspect_sgtm_server` `action: "detect_paths"` with
    the site's home page and `server_id`. Kinds `google_default`,
    `first_party_standard_path` and `served_by_server_container` need nothing.
+   ⚠️ **For now, any custom path (`first_party_custom_path`) means route B**: Quanti
+   records inherited paths but does not serve them yet on its servers. Go back to step 5,
+   say why, and do not call `set_inherited_paths`.
 2. A custom path can be kept only if its URL ends with **`?id=`** followed by the container
    ID (`query_params` contains `id`). Otherwise the current host encodes the ID its own way,
    which Quanti does not read: this route does not fit, go back to step 5 and take route B.
