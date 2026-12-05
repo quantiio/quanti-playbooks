@@ -16,7 +16,8 @@ early and generated again as values arrive. Facts (all optional except route and
   "records_before": [{"type": "CNAME", "name": "sstrk", "value": "..."}],
   "switch_records": [{"type": "A", "name": "sstrk", "value": "..."}],
   "txt_record": {"name": "_acme-challenge.sstrk", "value": "...", "deadline": "2026-12-11"},
-  "inherited_paths": [{"path": "/abc.js", "serves": "/gtm.js"}],
+  "inherited_paths": [{"path": "/abc.js", "serves": "/gtm.js"}],   # [] = checked, none
+                                                  # absent = not checked yet
   "web_container": "GTM-WEB", "server_container_current": "GTM-OLD",
   "server_container_new": "GTM-NEW",
   "switch_window": "Tuesday 10 December, 10:00",
@@ -100,7 +101,7 @@ def people(facts):
 # #region same_address
 def steps_same_address(facts):
     txt = facts.get("txt_record") or {}
-    paths = facts.get("inherited_paths") or []
+    paths = facts.get("inherited_paths")  # None = pas encore vérifié, [] = aucun
     ttl = facts.get("new_ttl", 300)
     out = ["## Steps", ""]
     out += ["### 1. Before: keep the current records", "",
@@ -114,7 +115,9 @@ def steps_same_address(facts):
             f"Add it before {txt.get('deadline', TBC)}. Quanti confirms when the address is ready to switch.", "",
             "⚠️ Do **not** change the A/AAAA records of the address at this stage.", ""]
     out += ["### 3. Keep the website's loading paths", ""]
-    if paths:
+    if paths is None:
+        out += [TBC, ""]
+    elif paths:
         out += ["Quanti answers on these paths of the current snippet, so the website does not change:", "",
                 "| Path | Serves |", "|---|---|"]
         out += [f"| `{p.get('path', '')}` | `{p.get('serves', '')}` |" for p in paths]
@@ -125,18 +128,23 @@ def steps_same_address(facts):
             f"Owner: {who(facts, 'gtm')}. Import today's SERVER container export into the new one "
             f"({code(val(facts, 'server_container_new'))}), add the Tag QUANTI:, set *Server container URLs* "
             f"to `https://{val(facts, 'current_domain', '…')}`, then publish the new container. "
-            "No visitor reaches it before the switch.", ""]
-    out += ["### 5. Switch (DNS)", "",
+            "No visitor reaches it before the switch, but Quanti's server cannot start until it is "
+            "published.", ""]
+    out += ["### 5. Before the switch", "",
+            "Switch only once Quanti confirms the address is ready **and** its server answers. "
+            "If Quanti says the server does not answer, the new container is not published yet: "
+            "switching then would lose every hit.", ""]
+    out += ["### 6. Switch (DNS)", "",
             f"Owner: {who(facts, 'dns')}, during the switch window. Replace the A/AAAA records of the address "
             "with these (remove any CNAME on that name):", "",
             records_table(facts.get("switch_records"), ttl),
             "Quanti detects the switch within 5 minutes.", ""]
-    out += ["### 6. Check and observe", "",
+    out += ["### 7. Check and observe", "",
             f"Owner: {who(facts, 'tests')}. Once the switch is visible, test the journey down to a test order "
             "in Tag Manager Preview, then compare the data each day for at least 72 hours with the same weekday "
             "of the 4 previous weeks.", "",
             "About 48 hours after the switch, Quanti replaces its temporary certificate; the TXT record can then be deleted.", ""]
-    out += ["### 7. Cancel the current host", "",
+    out += ["### 8. Cancel the current host", "",
             "Only once the observation is fine and the current host receives no steady traffic.", ""]
     out += ["## Rollback", "",
             "| Symptom | Undo |", "|---|---|",

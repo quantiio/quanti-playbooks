@@ -14,6 +14,11 @@ until the very end: it is the rollback.
 - **`failed`**: show `state_message`. `prepare_migration` again gives a new value (10
   minutes after the failure); the TXT record must be updated with it.
 - **The TXT deadline passed** (7 days): `prepare_migration` again, new value.
+- **`server_not_answering` while `ready`**: the address has its certificate, but the
+  Quanti server does not answer (the load balancer sees no healthy server). The usual
+  cause is a new SERVER container never published: Google refuses to serve it and the
+  server cannot start. Publish it, wait about 5 minutes, `check_migration` again. Never
+  switch the records meanwhile: every hit would fail.
 - **`not_switched` after the DNS change**: the change is not public yet, or the name still
   has a CNAME next to the new records (a name cannot have both). Wait, then check again.
 - **The user changed the A/AAAA records before `ready`**: visitors who see the change get

@@ -147,6 +147,19 @@ class BuildRunbook(unittest.TestCase):
         out = runbook.build({"route": "same_address", "current_domain": "trk.example.com"})
         self.assertIn("to be confirmed", out)
 
+    def test_paths_unknown_vs_none(self):
+        # Not checked yet must not read as "nothing to keep".
+        unknown = runbook.build({"route": "same_address", "current_domain": "trk.example.com"})
+        self.assertNotIn("Nothing to keep", unknown)
+        none = runbook.build({"route": "same_address", "current_domain": "trk.example.com",
+                              "inherited_paths": []})
+        self.assertIn("Nothing to keep", none)
+
+    def test_switch_waits_for_server(self):
+        out = runbook.build(self.FACTS)
+        self.assertIn("its server answers", out)
+        self.assertLess(out.index("### 5. Before the switch"), out.index("### 6. Switch (DNS)"))
+
     def test_new_address(self):
         out = runbook.build({"route": "new_address", "quanti_domain": "k7p2.example.com",
                              "current_domain": "trk.example.com", "people": {"developer": "Dev"}})

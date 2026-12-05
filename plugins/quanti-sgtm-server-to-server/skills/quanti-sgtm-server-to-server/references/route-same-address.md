@@ -88,8 +88,13 @@ Skip with `skipped` when the site loads GTM from Google or a standard path.
      `full_name` (some editors want the full name, some add the quotes themselves), then
      wait a few minutes. Quanti also checks every 2 minutes on its own.
    - `issuing`: the certificate is being issued; check again in a minute.
-   - `ready`: Quanti already answers on this address with a valid certificate. Keep
-     `switch_records`: they go in the runbook and are used at A6.
+   - `ready` with `switch_records`: Quanti already answers on this address with a valid
+     certificate. Keep `switch_records`: they go in the runbook and are used at A6.
+   - `ready` with `server_not_answering` (no `switch_records`): the certificate is in
+     place but the Quanti server behind it does not answer, almost always because the new
+     SERVER container has never been published. Switching now would fail every hit. Go on
+     with A4 (publishing it is enough to make the server answer), then `check_migration`
+     again.
    - `failed`: tell the user `state_message`, then `prepare_migration` again (possible 10
      minutes after the failure).
    Record `blocked` while waiting for the DNS person.
@@ -108,7 +113,9 @@ before A6: its address still points to the current host.
 ## A5. Before the switch — `pre-switch-check`
 
 What can be checked now:
-- `check_migration` says `ready`;
+- `check_migration` says `ready` **and returns `switch_records`**. `server_not_answering`
+  blocks the switch: publish the new SERVER container (A4), wait about 5 minutes, check
+  again;
 - the import matches the inventory (same clients, tags, triggers, variables);
 - `status` → `consent_tag` names the webhook used by the Tag QUANTI:;
 - the inherited paths (A2) are listed in `status` → `inherited_paths`.
