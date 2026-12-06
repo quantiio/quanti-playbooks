@@ -200,6 +200,18 @@ class BuildRunbook(unittest.TestCase):
         self.assertIn('class="st st-started now"', page)
         self.assertNotIn("<script>alert", page)  # user text is escaped
         self.assertIn("<h3>6. Switch (DNS)</h3>", page)
+        self.assertLess(page.index("How it works"), page.index("Where we are"))
+
+    def test_diagram_follows_route(self):
+        before = runbook.diagram_html({"current_domain": "trk.example.com", "platforms": ["GA4"]})
+        self.assertIn("same address, or a new one", before)
+        self.assertNotIn("Meta", before)
+        same = runbook.diagram_html({"route": "same_address", "current_domain": "trk.example.com"})
+        self.assertEqual(same.count("trk.example.com"), 2)  # before and after
+        new = runbook.diagram_html({"route": "new_address", "current_domain": "trk.example.com",
+                                    "quanti_domain": "k7p2.example.com"})
+        self.assertIn("k7p2.example.com", new)
+        self.assertIn("Your data warehouse ★", new)
 
 
 if __name__ == "__main__":

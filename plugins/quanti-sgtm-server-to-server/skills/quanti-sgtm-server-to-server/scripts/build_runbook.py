@@ -19,6 +19,7 @@ answers). A value not known yet is printed as "to be confirmed". Facts (all opti
                                                   # actions of the current step, in the
                                                   # user's language
   "updated": "2026-12-06",
+  "platforms": ["GA4", "Google Ads", "Meta"],     # where the server sends today (diagram)
   "site": "www.client.com",
   "zone": "client.com",
   "current_domain": "sstrk.client.com",          # today's collection address
@@ -418,6 +419,60 @@ def progress_html(facts):
 # #endregion
 
 
+# #region diagram
+DEFAULT_PLATFORMS = ["GA4", "Google Ads", "Meta"]
+
+
+def svg_text(x, y, text, cls="", size=None):
+    """One centred line; long values (domains) shrink so they stay inside their box."""
+    text = str(text)
+    if size is None:
+        size = 13 if len(text) <= 30 else max(9, round(13 * 30 / len(text)))
+    return (f'<text x="{x}" y="{y}" text-anchor="middle" font-size="{size}" class="{cls}">'
+            f"{html.escape(text)}</text>")
+
+
+def svg_column(title, site, address, server, platforms, quanti, height):
+    """One side of the before/after diagram, drawn top to bottom."""
+    w, cx = 340, 170
+    srv = "dg-box dg-q" if quanti else "dg-box"
+    out = [f'<svg viewBox="0 0 {w} {height}" role="img" aria-label="{html.escape(title)}">',
+           f'<text x="{cx}" y="18" text-anchor="middle" class="dg-title">{html.escape(title)}</text>',
+           '<rect x="40" y="32" width="260" height="46" rx="8" class="dg-box"/>',
+           svg_text(cx, 51, "Browser", "dg-muted", 12), svg_text(cx, 69, site, "dg-strong"),
+           f'<line x1="{cx}" y1="78" x2="{cx}" y2="100" class="dg-line"/>',
+           f'<path d="M{cx - 5} 94 L{cx} 101 L{cx + 5} 94" class="dg-head"/>',
+           f'<rect x="40" y="102" width="260" height="56" rx="8" class="{srv}"/>',
+           svg_text(cx, 125, address, "dg-mono"), svg_text(cx, 145, server, "dg-muted", 12)]
+    last = 190 + (len(platforms) - 1) * 38
+    out.append(f'<line x1="70" y1="158" x2="70" y2="{last}" class="dg-line"/>')
+    for i, (name, new) in enumerate(platforms):
+        y = 175 + i * 38
+        out += [f'<line x1="70" y1="{y + 15}" x2="100" y2="{y + 15}" class="dg-line"/>',
+                f'<rect x="100" y="{y}" width="200" height="30" rx="15" class="{"dg-new" if new else "dg-pill"}"/>',
+                svg_text(200, y + 20, name + (" ★" if new else ""), "dg-strong" if new else "", 13)]
+    return "".join(out) + "</svg>"
+
+
+def diagram_html(facts):
+    route = facts.get("route")
+    site = val(facts, "site", "www.yoursite.com")
+    current = val(facts, "current_domain", "<current>.yoursite.com")
+    after = {"same_address": current, "new_address": val(facts, "quanti_domain", "<new>.yoursite.com")}.get(
+        route, "same address, or a new one")
+    names = facts.get("platforms") or DEFAULT_PLATFORMS
+    before_p = [(n, False) for n in names]
+    after_p = before_p + [("Your data warehouse", True)]
+    height = 175 + len(after_p) * 38 + 4
+    return ('<section class="card"><h2>How it works</h2><div class="dg">'
+            + svg_column("BEFORE", site, current, "Server at your current host", before_p, False, height)
+            + svg_column("AFTER", site, after, "Quanti server", after_p, True, height)
+            + '</div><p class="muted">Same tags, copied as is. ★ New: every event is also written to your data '
+              "warehouse. The current host keeps running until the end: it is the way back. One change at a "
+              "time, each one can be undone.</p></section>")
+# #endregion
+
+
 # #region build_html
 CSS = """
 :root{--bg:#f9fafb;--card:#fff;--text:#030712;--muted:#6b7280;--line:#e5e7eb;--ok:#00c26d;
@@ -462,6 +517,15 @@ em.tbc{color:var(--muted)}
 .tw{overflow-x:auto;margin:8px 0}table{border-collapse:collapse;width:100%;font-size:14px}
 th,td{border-bottom:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top}
 th{font-weight:500;color:var(--muted)}
+.dg{display:flex;flex-wrap:wrap;gap:12px;justify-content:center;margin:4px 0 8px}
+.dg svg{flex:1 1 280px;max-width:380px;height:auto}
+.dg text{fill:var(--text);font-family:Inter,system-ui,-apple-system,"Segoe UI",Arial,sans-serif}
+.dg .dg-title{font:12px ui-monospace,"SF Mono",Menlo,monospace;letter-spacing:1.9px;fill:var(--muted)}
+.dg .dg-muted{fill:var(--muted)}.dg .dg-strong{font-weight:500}
+.dg .dg-mono{font-family:ui-monospace,"SF Mono",Menlo,monospace}
+.dg-box,.dg-pill{fill:var(--card);stroke:var(--line);stroke-width:1.5}
+.dg-q{stroke:var(--ok);stroke-width:2}.dg-new{fill:var(--okbg);stroke:var(--ok);stroke-width:1.5}
+.dg-line{stroke:var(--muted);stroke-width:1.5}.dg-head{fill:none;stroke:var(--muted);stroke-width:1.5}
 """
 
 
@@ -480,7 +544,7 @@ def build_html(facts):
             f"<h1>{inline(str(site))}</h1>"
             f'<p class="muted">Updated {html.escape(str(updated))}. The current host keeps running until the '
             "end: it is the way back.</p></header>"
-            + progress_html(facts)
+            + diagram_html(facts) + progress_html(facts)
             + '<section class="card">' + md_to_html("## Summary" + runbook_md) + "</section>"
             "</main></body></html>\n")
 
