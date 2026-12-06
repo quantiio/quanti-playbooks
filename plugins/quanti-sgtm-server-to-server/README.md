@@ -21,9 +21,10 @@ current host keeps running until the end, as your way back.
 ## Use it
 
 Install the plugin, connect the bundled Quanti connector from the plugin's *Connectors*
-tab, then tell Claude: "I want to move my server-side GTM to Quanti". Claude takes an
-inventory of your current setup, measures a reference, helps you choose the route, offers
-a runbook for your team, creates the Quanti server with you, copies your server container
+tab, then tell Claude: "I want to move my server-side GTM to Quanti". From the start, Claude
+gives you a migration page to share with your team: the steps, ticked as they are checked,
+and the runbook. It takes an inventory of your current setup, measures a reference, helps
+you choose the route, creates the Quanti server with you, copies your server container
 into a new one, adds the Quanti tag that writes your events to your data warehouse, guides
 the switch and watches your data for at least 72 hours.
 
@@ -35,9 +36,9 @@ screenshots and files. You can stop at any time and resume in a new conversation
 
 - **Your files stay in the conversation.** Container exports and page sources are read by
   scripts bundled with the plugin; secrets they may contain (API tokens) are never shown.
-- **The runbook** is written by a bundled script from the values of your migration
-  (domains, DNS records, container IDs, switch window, the people you name) and given to
-  you as a document in the conversation. It holds no secret and is sent nowhere.
+- **The migration page** is written by a bundled script from the values of your migration
+  (progress, domains, DNS records, container IDs, switch window, the people you name) and
+  given to you as an artifact in the conversation. It holds no secret and is sent nowhere.
 - **Claude never publishes, never changes DNS, never edits your site.** It tells you what
   to do; you or your developer do it.
 - **The Quanti connector** creates your server and the webhook of the Quanti tag in your

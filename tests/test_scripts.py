@@ -166,9 +166,40 @@ class BuildRunbook(unittest.TestCase):
         self.assertIn("`k7p2.example.com`", out)
         self.assertIn("Dev deploys the new website snippet", out)
 
-    def test_route_required(self):
+    def test_route_invalid(self):
         with self.assertRaises(ValueError):
-            runbook.build({"current_domain": "trk.example.com"})
+            runbook.build({"route": "sideways", "current_domain": "trk.example.com"})
+
+    def test_kickoff_without_route(self):
+        # The page is made at the kickoff, before the route exists.
+        out = runbook.build({"current_domain": "trk.example.com", "progress": {"kickoff": "started"}})
+        self.assertIn("## Where we are", out)
+        self.assertIn("Kickoff and prerequisites ← now", out)
+        self.assertNotIn("### 6. Switch", out)
+
+    def test_progress_checks_and_current_step(self):
+        facts = dict(self.FACTS, progress={
+            "kickoff": "done", "project": "done", "audit": "done", "baseline": "skipped",
+            "route": "done", "create-server": "done", "inherited-paths": "done",
+            "prepare-domain": {"status": "blocked", "note": "Waiting for the DNS person"}},
+            todo=["Send the TXT record", {"text": "Find the DNS contact", "done": True}])
+        out = runbook.build(facts)
+        self.assertIn("7 of 14 steps done", out)
+        self.assertIn("- [ ] Prepare the address (TXT record) (blocked: Waiting for the DNS person) ← now", out)
+        self.assertIn("  - [x] Find the DNS contact", out)
+        self.assertIn("- [x] Choose the route", out)
+
+    def test_html_page(self):
+        facts = dict(self.FACTS, progress={"kickoff": "done", "project": "started"},
+                     todo=["<script>alert(1)</script>"], people={"lead": "Agency X"})
+        page = runbook.build_html(facts)
+        self.assertTrue(page.startswith("<!doctype html>"))
+        self.assertIn("prefers-color-scheme:dark", page)
+        self.assertIn("<code>203.0.113.7</code>", page)
+        self.assertIn("Agency X", page)
+        self.assertIn('class="st st-started now"', page)
+        self.assertNotIn("<script>alert", page)  # user text is escaped
+        self.assertIn("<h3>6. Switch (DNS)</h3>", page)
 
 
 if __name__ == "__main__":

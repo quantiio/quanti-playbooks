@@ -1,14 +1,24 @@
-"""Write the migration runbook: the document the user forwards to their team.
+"""Write the migration page: where the migration stands, then the runbook.
 
-Standard library only. Reads one JSON file of facts, prints Markdown on stdout.
-Usage: python3 build_runbook.py <facts.json>
+Standard library only. Reads one JSON file of facts, prints a self-contained HTML page
+(default) or Markdown on stdout.
+Usage: python3 build_runbook.py <facts.json> [--format html|md]
+
+The page is made at the kickoff and generated again at the end of every step. It is read
+by whoever runs the migration (the client, their agency...) and by the people they share it
+with: it never assumes Quanti runs it.
 
 Every value comes from the facts file (Quanti tool results, the inventory, the user's
-answers). A value not known yet is printed as "to be confirmed": the runbook is written
-early and generated again as values arrive. Facts (all optional except route and domain):
+answers). A value not known yet is printed as "to be confirmed". Facts (all optional):
 
 {
-  "route": "same_address" | "new_address",
+  "route": "same_address" | "new_address",        # absent = not chosen yet
+  "progress": {"kickoff": "done",                 # from record_guide_step / get_guide_progress
+               "audit": {"status": "blocked", "note": "Waiting for the SERVER export"}},
+  "todo": ["Export the WEB container", {"text": "Find the DNS contact", "done": true}],
+                                                  # actions of the current step, in the
+                                                  # user's language
+  "updated": "2026-12-06",
   "site": "www.client.com",
   "zone": "client.com",
   "current_domain": "sstrk.client.com",          # today's collection address
@@ -22,15 +32,68 @@ early and generated again as values arrive. Facts (all optional except route and
   "server_container_new": "GTM-NEW",
   "switch_window": "Tuesday 10 December, 10:00",
   "new_ttl": 300,
-  "people": {"dns": "...", "gtm": "...", "developer": "...", "tests": "..."}
+  "people": {"lead": "...", "dns": "...", "gtm": "...", "developer": "...", "tests": "..."}
 }
 
-The text is in English: translate it for the user, never the values in backticks.
+The text is in English: translate it for the user, never the values in backticks / <code>.
 """
+import datetime
+import html
 import json
+import re
 import sys
 
 TBC = "_to be confirmed_"
+
+# (slug, title, owner role). Slugs are the `step` values of the progress calls.
+COMMON_STEPS = [
+    ("kickoff", "Kickoff and prerequisites", "lead"),
+    ("project", "Quanti project", "lead"),
+    ("audit", "Inventory of today's setup", "lead"),
+    ("baseline", "Reference measurement and switch window", "lead"),
+    ("route", "Choose the route", "lead"),
+]
+ROUTE_STEPS = {
+    "same_address": [
+        ("create-server", "Create the Quanti server", "lead"),
+        ("inherited-paths", "Keep the website's loading paths", "lead"),
+        ("prepare-domain", "Prepare the address (TXT record)", "dns"),
+        ("replicate", "Copy the server container", "gtm"),
+        ("quanti-tag", "Add the Tag QUANTI:", "gtm"),
+        ("pre-switch-check", "Before the switch", "lead"),
+        ("switch", "Switch (DNS records)", "dns"),
+        ("data-check", "Check and observe (72 hours at least)", "tests"),
+        ("decommission", "Finish and cancel the current host", "lead"),
+    ],
+    "new_address": [
+        ("create-server", "Create the Quanti server (new address)", "dns"),
+        ("replicate", "Copy the server container", "gtm"),
+        ("quanti-tag", "Add the Tag QUANTI:", "gtm"),
+        ("preview-test", "Test every event in Preview", "tests"),
+        ("snippet-test", "Publish the server and test the snippet", "gtm"),
+        ("switch", "Switch (snippet, then WEB container)", "developer"),
+        ("data-check", "Check and observe (72 hours at least)", "tests"),
+        ("decommission", "Cancel the current host", "lead"),
+    ],
+    None: [
+        ("create-server", "Create the Quanti server", "lead"),
+        ("replicate", "Copy the server container", "gtm"),
+        ("quanti-tag", "Add the Tag QUANTI:", "gtm"),
+        ("switch", "Switch", "dns"),
+        ("data-check", "Check and observe (72 hours at least)", "tests"),
+        ("decommission", "Cancel the current host", "lead"),
+    ],
+}
+PHASES = [
+    ("Prepare", {"kickoff", "project", "audit", "baseline", "route"}),
+    ("Build", {"create-server", "inherited-paths", "prepare-domain", "replicate", "quanti-tag",
+               "pre-switch-check", "preview-test", "snippet-test"}),
+    ("Switch", {"switch"}),
+    ("Observe and finish", {"data-check", "decommission"}),
+]
+FINISHED = ("done", "skipped")
+ROLE_LABEL = {"lead": "Migration lead", "dns": "DNS", "gtm": "Tag Manager",
+              "developer": "Developer", "tests": "Tests"}
 
 
 # #region helpers
@@ -60,10 +123,16 @@ def who(facts, role):
 
 # #region summary
 def summary(facts):
-    route = facts["route"]
+    route = facts.get("route")
     current = val(facts, "current_domain")
     target = current if route == "same_address" else val(facts, "quanti_domain")
     out = ["## Summary", ""]
+    if route is None:
+        out += [f"The server-side Google Tag Manager moves to Quanti. Today's collection address is "
+                f"{code(current)}. The route (same address, or a new one) is chosen after the inventory; "
+                "the records and the switch steps appear here then.", "",
+                "The current host keeps running until the end: it is the way back.", ""]
+        return out
     if route == "same_address":
         out.append(f"The server-side Google Tag Manager moves to Quanti **on the same address**, {code(current)}. "
                    "Nothing changes on the website or in the WEB container: only the DNS records of that "
@@ -89,8 +158,9 @@ def summary(facts):
 
 # #region people
 def people(facts):
-    rows = [("DNS records", "dns"), ("Tag Manager (publish)", "gtm"), ("Tests", "tests")]
-    if facts["route"] == "new_address":
+    rows = [("Runs the migration", "lead"), ("DNS records", "dns"), ("Tag Manager (publish)", "gtm"),
+            ("Tests", "tests")]
+    if facts.get("route") == "new_address":
         rows.insert(2, ("Website snippet", "developer"))
     out = ["## Who does what", "", "| Task | Person |", "|---|---|"]
     out += [f"| {label} | {who(facts, role)} |" for label, role in rows]
@@ -185,24 +255,250 @@ def steps_new_address(facts):
 # #endregion
 
 
+# #region progress
+def step_list(facts):
+    return COMMON_STEPS + ROUTE_STEPS[facts.get("route")]
+
+
+def step_state(facts, slug):
+    """(status, note) of a step: done, skipped, started, failed, blocked or todo."""
+    p = (facts.get("progress") or {}).get(slug)
+    if isinstance(p, dict):
+        return p.get("status") or "todo", p.get("note") or ""
+    return p or "todo", ""
+
+
+def current_step(facts):
+    """The step being worked on: the last one started/blocked/failed, else the first not finished."""
+    steps = step_list(facts)
+    for slug, _, _ in reversed(steps):
+        if step_state(facts, slug)[0] in ("started", "blocked", "failed"):
+            return slug
+    for slug, _, _ in steps:
+        if step_state(facts, slug)[0] not in FINISHED:
+            return slug
+    return None
+
+
+def todo_items(facts):
+    out = []
+    for t in facts.get("todo") or []:
+        if isinstance(t, dict):
+            out.append((str(t.get("text", "")), bool(t.get("done"))))
+        else:
+            out.append((str(t), False))
+    return out
+
+
+def progress_md(facts):
+    steps, cur = step_list(facts), current_step(facts)
+    done = sum(1 for s, _, _ in steps if step_state(facts, s)[0] in FINISHED)
+    out = ["## Where we are", "", f"{done} of {len(steps)} steps done.", ""]
+    for slug, title, role in steps:
+        status, note = step_state(facts, slug)
+        box = "x" if status in FINISHED else " "
+        extra = f" ({status}{': ' + note if note else ''})" if status in ("blocked", "failed", "skipped") else ""
+        mark = " ← now" if slug == cur else ""
+        out.append(f"- [{box}] {title}{extra}{mark}")
+        if slug == cur:
+            out += [f"  - [{'x' if d else ' '}] {t}" for t, d in todo_items(facts)]
+    if facts.get("route") is None:
+        out += ["", "The steps after the route depend on it: they are listed once it is chosen."]
+    return out + [""]
+# #endregion
+
+
 # #region build
 def build(facts):
-    if facts.get("route") not in ("same_address", "new_address"):
-        raise ValueError("route must be same_address or new_address")
+    """The page in Markdown: progress, then the runbook."""
+    if facts.get("route") not in (None, "same_address", "new_address"):
+        raise ValueError("route must be same_address, new_address or absent")
     site = val(facts, "site", val(facts, "zone"))
-    out = [f"# Server-side GTM migration to Quanti — {site}", ""]
-    out += summary(facts) + people(facts)
-    out += steps_same_address(facts) if facts["route"] == "same_address" else steps_new_address(facts)
+    out = [f"# Server-side GTM migration to Quanti: {site}", ""]
+    out += progress_md(facts) + summary(facts) + people(facts)
+    if facts.get("route") == "same_address":
+        out += steps_same_address(facts)
+    elif facts.get("route") == "new_address":
+        out += steps_new_address(facts)
     return "\n".join(out).rstrip() + "\n"
+# #endregion
+
+
+# #region markdown_to_html
+def inline(text):
+    """Escape, then the few inline marks the runbook uses: `code`, **bold**, _italic_."""
+    t = html.escape(text, quote=False)
+    t = re.sub(r"`([^`]+)`", r"<code>\1</code>", t)
+    t = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", t)
+    t = re.sub(r"(?<![\w*])\*([^*]+)\*(?![\w*])", r"<em>\1</em>", t)
+    return re.sub(r"(?<!\w)_([^_]+)_(?!\w)", r'<em class="tbc">\1</em>', t)
+
+
+def md_to_html(md):
+    """Markdown of the runbook part (headings, paragraphs, tables, lists) → HTML."""
+    out, para, table, items = [], [], [], []
+
+    def flush():
+        if para:
+            out.append(f"<p>{inline(' '.join(para))}</p>")
+            para.clear()
+        if table:
+            head, *rows = [[c.strip() for c in r.strip().strip("|").split("|")] for r in table
+                           if not re.match(r"^\|[-| ]+\|$", r.strip())]
+            out.append('<div class="tw"><table><thead><tr>' + "".join(f"<th>{inline(c)}</th>" for c in head)
+                       + "</tr></thead><tbody>"
+                       + "".join("<tr>" + "".join(f"<td>{inline(c)}</td>" for c in r) + "</tr>" for r in rows)
+                       + "</tbody></table></div>")
+            table.clear()
+        if items:
+            out.append("<ol>" + "".join(f"<li>{inline(i)}</li>" for i in items) + "</ol>")
+            items.clear()
+
+    for line in md.splitlines():
+        s = line.strip()
+        if not s:
+            flush()
+        elif s.startswith("|"):
+            if para or items:
+                flush()
+            table.append(s)
+        elif m := re.match(r"^(#{2,3}) (.*)", s):
+            flush()
+            lvl = len(m.group(1))
+            out.append(f"<h{lvl}>{inline(m.group(2))}</h{lvl}>")
+        elif m := re.match(r"^\d+\. (.*)", s):
+            if para or table:
+                flush()
+            items.append(m.group(1))
+        else:
+            if table or items:
+                flush()
+            para.append(s)
+    flush()
+    return "\n".join(out)
+# #endregion
+
+
+# #region progress_html
+ICON = {"done": "✓", "skipped": "–", "started": "●", "blocked": "⏸", "failed": "!", "todo": ""}
+
+
+def progress_html(facts):
+    steps, cur = step_list(facts), current_step(facts)
+    done = sum(1 for s, _, _ in steps if step_state(facts, s)[0] in FINISHED)
+    pct = round(100 * done / len(steps))
+    out = ['<section class="card"><h2>Where we are</h2>',
+           f'<div class="bar" role="progressbar" aria-valuenow="{pct}" aria-valuemin="0" aria-valuemax="100">'
+           f'<span style="width:{pct}%"></span></div>',
+           f'<p class="muted">{done} of {len(steps)} steps done</p>']
+    for phase, slugs in PHASES:
+        in_phase = [s for s in steps if s[0] in slugs]
+        if not in_phase:
+            continue
+        out.append(f'<h3 class="phase">{html.escape(phase)}</h3><ul class="steps">')
+        for slug, title, role in in_phase:
+            status, note = step_state(facts, slug)
+            if slug == cur and status == "todo":
+                status = "started"
+            cls = f"st st-{status}" + (" now" if slug == cur else "")
+            out.append(f'<li class="{cls}"><span class="box" aria-hidden="true">{ICON.get(status, "")}</span>'
+                       f'<div><div class="t">{html.escape(title)}'
+                       f'<span class="who">{html.escape(ROLE_LABEL[role])}: {inline(who(facts, role))}</span></div>')
+            if note and status in ("blocked", "failed", "skipped"):
+                out.append(f'<div class="note">{html.escape(note)}</div>')
+            if slug == cur and todo_items(facts):
+                out.append('<ul class="todo">' + "".join(
+                    f'<li class="{"ok" if d else ""}"><span class="box" aria-hidden="true">{"✓" if d else ""}</span>'
+                    f"{html.escape(t)}</li>" for t, d in todo_items(facts)) + "</ul>")
+            out.append("</div></li>")
+        out.append("</ul>")
+    if facts.get("route") is None:
+        out.append('<p class="muted">The steps after the route depend on it: they are listed once it is chosen.</p>')
+    return "\n".join(out) + "</section>"
+# #endregion
+
+
+# #region build_html
+CSS = """
+:root{--bg:#f9fafb;--card:#fff;--text:#030712;--muted:#6b7280;--line:#e5e7eb;--ok:#00c26d;
+--okbg:#edfff7;--now:#ff340f;--nowbg:#fff2ed;--warn:#c70e07;--code:#f3f4f6}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#030712;--card:#111827;
+--text:#f9fafb;--muted:#9ca3af;--line:#374151;--ok:#10ff9c;--okbg:#003720;--now:#ff5e37;
+--nowbg:#450507;--warn:#ff9570;--code:#1f2937}}
+:root[data-theme="dark"]{--bg:#030712;--card:#111827;--text:#f9fafb;--muted:#9ca3af;--line:#374151;
+--ok:#10ff9c;--okbg:#003720;--now:#ff5e37;--nowbg:#450507;--warn:#ff9570;--code:#1f2937}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.55 Inter,system-ui,-apple-system,
+"Segoe UI",Arial,sans-serif}
+main{max-width:860px;margin:0 auto;padding:24px 16px 64px}
+header .eyebrow{font:12px/1 ui-monospace,"SF Mono",Menlo,monospace;letter-spacing:1.9px;
+text-transform:uppercase;color:var(--muted)}
+h1{font-size:26px;font-weight:500;margin:8px 0 4px}h2{font-size:20px;font-weight:500;margin:0 0 12px}
+h3{font-size:16px;font-weight:500;margin:20px 0 8px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:20px;margin-top:20px}
+.muted{color:var(--muted);font-size:13px}
+.bar{height:8px;background:var(--line);border-radius:8px;overflow:hidden}
+.bar span{display:block;height:100%;background:var(--ok)}
+.phase{font:12px/1 ui-monospace,"SF Mono",Menlo,monospace;letter-spacing:1.9px;text-transform:uppercase;
+color:var(--muted);margin-top:22px}
+ul.steps,ul.todo{list-style:none;margin:0;padding:0}
+.steps>li{display:flex;gap:12px;padding:10px;border-radius:8px}
+.steps>li.now{background:var(--nowbg)}
+.box{flex:none;width:22px;height:22px;border:2px solid var(--line);border-radius:6px;display:grid;
+place-items:center;font-size:13px;font-weight:700;margin-top:1px}
+.st-done>.box,.todo li.ok .box{background:var(--ok);border-color:var(--ok);color:#030712}
+.st-skipped>.box{color:var(--muted)}
+.st-started>.box{border-color:var(--now);color:var(--now)}
+.st-blocked>.box,.st-failed>.box{border-color:var(--warn);color:var(--warn)}
+.st-done .t,.st-skipped .t{color:var(--muted)}
+.t{font-weight:500}.who{display:block;font-weight:400;font-size:13px;color:var(--muted)}
+.note{font-size:13px;color:var(--warn);margin-top:2px}
+.todo{margin-top:8px!important}.todo li{display:flex;gap:10px;align-items:flex-start;padding:4px 0;
+font-size:14px}.todo .box{width:18px;height:18px;font-size:11px}.todo li.ok{color:var(--muted);
+text-decoration:line-through}
+code{font:13px ui-monospace,"SF Mono",Menlo,monospace;background:var(--code);padding:1px 5px;
+border-radius:4px;overflow-wrap:anywhere}
+em.tbc{color:var(--muted)}
+.tw{overflow-x:auto;margin:8px 0}table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{border-bottom:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top}
+th{font-weight:500;color:var(--muted)}
+"""
+
+
+def build_html(facts):
+    """The page as a self-contained HTML document: progress card, then the runbook card."""
+    md = build(facts)
+    site = val(facts, "site", val(facts, "zone"))
+    runbook_md = md.split("## Summary", 1)[1]
+    updated = facts.get("updated") or datetime.date.today().isoformat()
+    route = {"same_address": "Same address", "new_address": "New address"}.get(facts.get("route"),
+                                                                              "Route to be chosen")
+    return ("<!doctype html><html><head><meta charset=\"utf-8\">"
+            "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
+            f"<title>sGTM migration plan</title><style>{CSS}</style></head><body><main>"
+            f'<header><div class="eyebrow">Server-side GTM migration to Quanti · {html.escape(route)}</div>'
+            f"<h1>{inline(str(site))}</h1>"
+            f'<p class="muted">Updated {html.escape(str(updated))}. The current host keeps running until the '
+            "end: it is the way back.</p></header>"
+            + progress_html(facts)
+            + '<section class="card">' + md_to_html("## Summary" + runbook_md) + "</section>"
+            "</main></body></html>\n")
 
 
 def main():
-    if len(sys.argv) != 2:
-        print("usage: build_runbook.py <facts.json>", file=sys.stderr)
+    args = sys.argv[1:]
+    fmt = "html"
+    if "--format" in args:
+        i = args.index("--format")
+        fmt = args[i + 1] if i + 1 < len(args) else ""
+        del args[i:i + 2]
+    if len(args) != 1 or fmt not in ("html", "md"):
+        print("usage: build_runbook.py <facts.json> [--format html|md]", file=sys.stderr)
         sys.exit(2)
     try:
-        with open(sys.argv[1], encoding="utf-8") as f:
-            sys.stdout.write(build(json.load(f)))
+        with open(args[0], encoding="utf-8") as f:
+            facts = json.load(f)
+        sys.stdout.write(build_html(facts) if fmt == "html" else build(facts))
     except (OSError, ValueError) as err:
         print(f"error: {err}", file=sys.stderr)
         sys.exit(1)

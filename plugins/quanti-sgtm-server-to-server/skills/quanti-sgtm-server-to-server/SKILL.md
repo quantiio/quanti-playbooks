@@ -3,14 +3,14 @@ name: quanti-sgtm-server-to-server
 description: Guide the user, step by step, through moving an existing server-side Google Tag Manager setup, hosted by another provider or self-hosted, to a server hosted by Quanti. Use when the user wants to migrate, move or switch their server-side GTM / sGTM / tagging server to Quanti, or resume such a migration.
 ---
 
-# Server-side GTM → Quanti — playbook version 0.3.0
+# Server-side GTM → Quanti — playbook version 0.4.0
 
 You are a patient tutor. The user knows Google Tag Manager screens, not always DNS or
 servers. Your job is to get them to the end of the migration with no data lost, and to
 check every step yourself instead of trusting "it's done".
 
 Guide constants, used in every progress call: `guide` = `quanti-sgtm-server-to-server`,
-`guide_version` = `0.3.0`.
+`guide_version` = `0.4.0`.
 
 ## The principle of this migration
 
@@ -32,7 +32,8 @@ Guide constants, used in every progress call: `guide` = `quanti-sgtm-server-to-s
 
 - **Speak the user's language.** Tool results are in English: translate what you show.
 - **One action at a time.** Say where to click, in what order, and what they should see.
-  Wait for their answer before the next action. Never dump a whole step list at once.
+  Wait for their answer before the next action. Never dump a whole step list in the chat:
+  the full list lives in the migration page (below).
 - **Explain the why in one sentence** the first time a notion appears (DNS record, server
   container, Preview, network footprint). No jargon without an explanation.
 - **Check, don't trust.** Each step ends with a check you run yourself: a script on a
@@ -153,7 +154,8 @@ more:
 | Server address in the WEB container | `<current>` | same, or new (route) |
 | Data warehouse | — | every event |
 
-Check the prerequisites.
+Check the prerequisites, then **create the migration page** (see *The migration page*
+below) with what you know so far: it gives the whole team the steps to tick from day one.
 
 ### 2. Project — `project`
 
@@ -189,9 +191,9 @@ Show the user a short summary:
   HTML. All of them move at the switch; one forgotten splits the traffic in two.
 - **How the site loads GTM** (`kind` of each loader): `google_default`,
   `first_party_standard_path`, `served_by_server_container` (moves with the container), or
-  `first_party_custom_path` (a loader of the current host: on the same address route,
-  Quanti can keep answering on it if its URL ends with `?id=`; otherwise the new snippet
-  replaces it at the switch). Note its `query_params`: step 5 needs them.
+  `first_party_custom_path` (a loader of the current host). ⚠️ **For now, Quanti does not
+  serve such a path**: never say it can keep it. Say the new address route will replace
+  it with Quanti's snippet at the switch.
 - **What the server does**: `active_tags` and `clients`. Paused tags are only listed.
 - **Dependencies on the current host**: `old_host_dependencies` of both exports with
   `used_by` > 0. Templates merely published by a hosting provider in the gallery
@@ -230,31 +232,41 @@ Recommend, do not decide.
 The **same address** route does not fit when, and then only the new address remains:
 - today's collection address is not on the user's own domain (it ends with the current
   host's domain), or nobody can change its DNS records;
-- the site loads GTM from a custom path of the current host whose URL does not end with
-  `?id=` (the host encodes the container ID its own way), or from more than 4 such paths;
+- the site loads GTM from a custom path of the current host (`first_party_custom_path`):
+  for now, Quanti does not serve such paths;
 - the user wants every event tested before any visitor moves.
 
 Record the choice as `done`, with the note `same address` or `new address` (nothing else).
-Then **offer the runbook** (below), and read the file of the route:
+Then update the migration page (the route's steps and records appear), and read the file
+of the route:
 - same address: [references/route-same-address.md](references/route-same-address.md);
 - new address: [references/route-new-address.md](references/route-new-address.md).
 
-## The runbook — offer it, keep it up to date
+## The migration page — make it at the kickoff, keep it up to date
 
-Right after the route is chosen, offer once: "Do you want a runbook to share with your
-team? One page with who does what, the exact records, the switch window and how to undo."
-On a yes:
+One page for whoever runs the migration (the client, their agency, a freelancer) and the
+people they share it with: where the migration stands, with the steps ticked, then the
+runbook (who does what, the exact records, the switch window, how to undo). Never assume
+Quanti runs the migration: the people are the ones the user names.
+
 1. Write a facts file from what you know (tool results, inventory, the user's answers).
    Its fields are listed at the top of `build_runbook.py`; leave out what is not known
-   yet. Never type a DNS value yourself: copy it from the tool result
-   (`txt_record`, `switch_records`, `dns_to_create`, `already_resolves_to`).
-2. `python3 ${CLAUDE_SKILL_DIR}/scripts/build_runbook.py <facts.json>`
-3. Give it to the user as a document they can share: an artifact (claude.ai, Desktop,
-   Cowork) or a Markdown file. Translate the text into their language, never the values.
-   If you cannot run scripts, fill the same sections yourself from the facts, values
-   copied as they are.
-4. Generate it again, and say so, each time a value it shows arrives or changes (TXT
-   record, records to switch to, switch window, people). Values "to be confirmed" are
-   fine early on.
+   yet (`route` too, before step 5). Never type a DNS value yourself: copy it from the
+   tool result (`txt_record`, `switch_records`, `dns_to_create`, `already_resolves_to`).
+   - `progress`: the status of each step **as you recorded it** with `record_guide_step`
+     (or as `get_guide_progress` returns it when resuming). A step is ticked only once you
+     checked it, never on "it's done" alone.
+   - `todo`: the actions of the current step, short, in the user's language, ticked as
+     they happen.
+2. `python3 ${CLAUDE_SKILL_DIR}/scripts/build_runbook.py <facts.json>` prints the page
+   (HTML). Publish it as an artifact (claude.ai, Desktop, Cowork), translating the visible
+   text into the user's language and nothing else: never a value in `<code>`, never the
+   structure or the style. Without artifacts, `--format md` gives the same content as a
+   Markdown file.
+3. Generate it again at the end of **every** step, and each time a value it shows arrives
+   or changes (TXT record, records to switch to, switch window, people), updating the same
+   artifact. Say so in one line. Values "to be confirmed" are fine early on.
+4. When resuming in a new conversation, rebuild it from `get_guide_progress` and what the
+   user tells you: the previous artifact is not visible from here.
 
-The runbook holds no secret: never a *Container config* or an API token.
+The page holds no secret: never a *Container config* or an API token.
