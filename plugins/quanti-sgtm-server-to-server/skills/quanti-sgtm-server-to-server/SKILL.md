@@ -3,14 +3,14 @@ name: quanti-sgtm-server-to-server
 description: Guide the user, step by step, through moving an existing server-side Google Tag Manager setup, hosted by another provider or self-hosted, to a server hosted by Quanti. Use when the user wants to migrate, move or switch their server-side GTM / sGTM / tagging server to Quanti, or resume such a migration.
 ---
 
-# Server-side GTM → Quanti — playbook version 0.6.1
+# Server-side GTM → Quanti — playbook version 0.6.2
 
 You are a patient tutor. The user knows Google Tag Manager screens, not always DNS or
 servers. Your job is to get them to the end of the migration with no data lost, and to
 check every step yourself instead of trusting "it's done".
 
 Guide constants, used in every progress call: `guide` = `quanti-sgtm-server-to-server`,
-`guide_version` = `0.6.1`.
+`guide_version` = `0.6.2`.
 
 ## The principle of this migration
 
@@ -93,6 +93,17 @@ site (the same one as today, or a new one); every event also written to their da
 warehouse by the Tag QUANTI:; a runbook their team can follow; the current host cancelled
 at the end. About two to three hours of work, spread over a week: DNS, the switch window,
 then at least 72 hours of observation.
+
+**Check the starting point first.** This playbook covers one case: a server-side GTM
+running today at another host, or self-hosted. Two other cases are not a migration:
+- **No server-side GTM today** (GTM runs only in the browser): nothing to move. Say so and
+  point them to creating a Track server in Quanti, then `setup_sgtm_server` (`check_dns`,
+  `snippet`); stop this playbook.
+- **The server is already at Quanti**: `inspect_sgtm_server` `action: "list"` on their
+  projects shows a server whose domain is today's collection address. Its options
+  (ad-blocker resistance, enrichment, scripts served, inherited paths) are Quanti's, not a
+  third-party host's. Say so; a change of address or project is not this playbook: ask
+  what they want to achieve before going on.
 
 What they need — ask, and stop if one is missing:
 - **Tag Manager**: the WEB container and the current SERVER container, with the right to
@@ -259,6 +270,17 @@ Then update the migration page (the route's steps and records appear), and read 
 of the route:
 - same address: [references/route-same-address.md](references/route-same-address.md);
 - new address: [references/route-new-address.md](references/route-new-address.md).
+
+## What you do with the tools, what the user does in Quanti
+
+Do yourself, with `setup_sgtm_server`, everything it offers: DNS checks, `snippet`,
+`prepare_migration`, `check_migration`, `set_inherited_paths`, `add_domain`. Never send the
+user to Quanti's screens for one of these.
+
+Only in Quanti's app, by the user (give the screen, then check with
+`inspect_sgtm_server`): creating the server (the Container config is pasted there, never
+in the conversation), ad-blocker resistance, the enrichment store, scripts served by the
+server, removing a domain, abandoning a migration.
 
 ## The migration page — make it at the kickoff, keep it up to date
 
