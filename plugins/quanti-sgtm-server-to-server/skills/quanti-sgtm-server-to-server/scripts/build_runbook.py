@@ -205,6 +205,9 @@ def steps_same_address(facts):
             "Switch only once Quanti confirms the address is ready **and** its server answers. "
             "If Quanti says the server does not answer, the new container is not published yet: "
             "switching then would lose every hit.", ""]
+    if paths:
+        out += ["The loading paths of step 3 must also answer on Quanti's server before the switch "
+                "(confirmed by Quanti support): otherwise the website loses every tag at the switch.", ""]
     out += ["### 6. Switch (DNS)", "",
             f"Owner: {who(facts, 'dns')}, during the switch window. Replace the A/AAAA records of the address "
             "with these (remove any CNAME on that name):", "",

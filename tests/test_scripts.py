@@ -170,6 +170,7 @@ class BuildRunbook(unittest.TestCase):
     def test_switch_waits_for_server(self):
         out = runbook.build(self.FACTS)
         self.assertIn("its server answers", out)
+        self.assertIn("loading paths of step 3 must also answer", out)  # FACTS has one path
         self.assertLess(out.index("### 5. Before the switch"), out.index("### 6. Switch (DNS)"))
 
     def test_new_address(self):

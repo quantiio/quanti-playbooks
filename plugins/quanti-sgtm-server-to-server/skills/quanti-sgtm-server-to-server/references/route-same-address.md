@@ -67,9 +67,6 @@ or the site loses all its tags at the switch.
 1. Take the loaders of step 3, or call `inspect_sgtm_server` `action: "detect_paths"` with
    the site's home page and `server_id`. Kinds `google_default`,
    `first_party_standard_path` and `served_by_server_container` need nothing.
-   ⚠️ **For now, any custom path (`first_party_custom_path`) means route B**: Quanti
-   records inherited paths but does not serve them yet on its servers. Go back to step 5,
-   say why, and do not call `set_inherited_paths`.
 2. A custom path can be kept only if its URL ends with **`?id=`** followed by the container
    ID (`query_params` contains `id`). Otherwise the current host encodes the ID its own way,
    which Quanti does not read: this route does not fit, go back to step 5 and take route B.
@@ -110,6 +107,14 @@ As step B2 of [route-new-address.md](route-new-address.md), with one difference:
 (`https://<current>.yoursite.com`). Then add the Tag QUANTI: exactly as step B3 of that
 file (`quanti-tag` is recorded as its own step).
 
+If the site keeps a loading path (A2) or loads `/gtm.js` from this address, the new
+container **must** have a client *Google Tag Manager: Web Container* allowing the WEB
+container ID (step 3 says whether the export has one). Missing: add it in the new
+container (Clients → New → *Google Tag Manager: Web Container*, the WEB container ID in
+*Allowed container IDs*). It is the one change allowed to the copy, because the current
+host did this job outside the container; without it the loader answers 400 after the
+switch and the site loses every tag.
+
 Then **publish the new SERVER container** with a version name. No visitor reaches it
 before A6: its address still points to the current host.
 
@@ -121,7 +126,12 @@ What can be checked now:
   again;
 - the import matches the inventory (same clients, tags, triggers, variables);
 - `status` → `consent_tag` names the webhook used by the Tag QUANTI:;
-- the inherited paths (A2) are listed in `status` → `inherited_paths`.
+- the inherited paths (A2) are listed in `status` → `inherited_paths`;
+- each inherited path answers on Quanti **before** the switch. Nobody can test it from a
+  browser yet (the address still leads to the current host), and `check_migration` does
+  not test it: ask the user to have Quanti support confirm that
+  `https://<current>.yoursite.com/<path>?id=<WEB container ID>` returns the GTM script on
+  the Quanti server. Without that confirmation, do not give the go for the switch.
 
 *Open point*: on this route, Tag Manager Preview cannot be opened on the new server before
 the switch, since the address still leads to the current host. The event-by-event test

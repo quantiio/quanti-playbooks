@@ -3,14 +3,14 @@ name: quanti-sgtm-server-to-server
 description: Guide the user, step by step, through moving an existing server-side Google Tag Manager setup, hosted by another provider or self-hosted, to a server hosted by Quanti. Use when the user wants to migrate, move or switch their server-side GTM / sGTM / tagging server to Quanti, or resume such a migration.
 ---
 
-# Server-side GTM → Quanti — playbook version 0.5.0
+# Server-side GTM → Quanti — playbook version 0.6.0
 
 You are a patient tutor. The user knows Google Tag Manager screens, not always DNS or
 servers. Your job is to get them to the end of the migration with no data lost, and to
 check every step yourself instead of trusting "it's done".
 
 Guide constants, used in every progress call: `guide` = `quanti-sgtm-server-to-server`,
-`guide_version` = `0.5.0`.
+`guide_version` = `0.6.0`.
 
 ## The principle of this migration
 
@@ -195,9 +195,15 @@ Show the user a short summary:
   HTML. All of them move at the switch; one forgotten splits the traffic in two.
 - **How the site loads GTM** (`kind` of each loader): `google_default`,
   `first_party_standard_path`, `served_by_server_container` (moves with the container), or
-  `first_party_custom_path` (a loader of the current host). ⚠️ **For now, Quanti does not
-  serve such a path**: never say it can keep it. Say the new address route will replace
-  it with Quanti's snippet at the switch.
+  `first_party_custom_path` (a loader of the current host). On the same address route,
+  Quanti can keep answering on such a path only if its URL ends with `?id=` (step 5 and
+  A2 of the route say the rest). Never promise it before step 5. Note its `query_params`.
+- **Can the SERVER container serve the WEB container?** In the SERVER export, a client of
+  type *Google Tag Manager web container client* whose `custom_paths` list the WEB
+  container ID. Some hosts serve the loader themselves, outside the container: then this
+  client is missing, and on Quanti `/gtm.js` (and any inherited path) answers 400, so the
+  site loses every tag at the switch. Say it plainly when it is missing: it is a
+  dependency on the current host, replaced in the new container (route A, step A4).
 - **What the server does**: `active_tags` and `clients`. Paused tags are only listed.
 - **Dependencies on the current host**: `old_host_dependencies` of both exports with
   `used_by` > 0. Templates merely published by a hosting provider in the gallery
@@ -242,8 +248,8 @@ Recommend, do not decide.
 The **same address** route does not fit when, and then only the new address remains:
 - today's collection address is not on the user's own domain (it ends with the current
   host's domain), or nobody can change its DNS records;
-- the site loads GTM from a custom path of the current host (`first_party_custom_path`):
-  for now, Quanti does not serve such paths;
+- the site loads GTM from a custom path of the current host whose URL does not end with
+  `?id=` (the host encodes the container ID its own way), or from more than 4 such paths;
 - the user wants every event tested before any visitor moves.
 
 Record the choice as `done`, with the note `same address` or `new address` (nothing else).
