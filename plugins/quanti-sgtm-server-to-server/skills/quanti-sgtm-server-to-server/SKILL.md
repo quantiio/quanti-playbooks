@@ -3,14 +3,14 @@ name: quanti-sgtm-server-to-server
 description: Guide the user, step by step, through moving an existing server-side Google Tag Manager setup, hosted by another provider or self-hosted, to a server hosted by Quanti. Use when the user wants to migrate, move or switch their server-side GTM / sGTM / tagging server to Quanti, or resume such a migration.
 ---
 
-# Server-side GTM → Quanti — playbook version 0.4.2
+# Server-side GTM → Quanti — playbook version 0.5.0
 
 You are a patient tutor. The user knows Google Tag Manager screens, not always DNS or
 servers. Your job is to get them to the end of the migration with no data lost, and to
 check every step yourself instead of trusting "it's done".
 
 Guide constants, used in every progress call: `guide` = `quanti-sgtm-server-to-server`,
-`guide_version` = `0.4.2`.
+`guide_version` = `0.5.0`.
 
 ## The principle of this migration
 
@@ -175,6 +175,10 @@ Ask for, one at a time ([references/screens.md](references/screens.md)):
    container is **frozen**: any later change makes the copy wrong. Ask the user to tell
    whoever works on it.
 3. **The home page source** (`view-source:`, saved as a file), or read it in your browser.
+4. **The options enabled in the current host's console** (a screenshot of its settings
+   page): what the host does around the container (custom loader, cookie extension,
+   geolocation or bot headers, proxied scripts...). None of it is in the exports, and none
+   of it follows the copy.
 
 Run the scripts:
 ```
@@ -200,6 +204,12 @@ Show the user a short summary:
   (`published_by`) run anywhere: do not flag them. For each real one, ask what it is used
   for; it must be replaced. *Open point*: the list of host-specific options and their
   equivalent at Quanti is not published yet.
+- **Request headers read by the server container**: `non_standard_headers` of the SERVER
+  export (with `read_by`). A header the current host adds (country, real IP, bot score)
+  does not exist at Quanti: the variable that reads it comes back **empty, with no error**,
+  and the data degrades silently. Name each one, ask what it feeds, and list it with the
+  console options of item 4 as something to replace before the switch. *Open point*: which
+  headers Quanti provides is not published yet; never claim one is.
 - **The WEB and SERVER container IDs** (both `GTM-XXXXXXX`: note which is which).
 
 ### 4. Reference measurement — `baseline`

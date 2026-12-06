@@ -13,7 +13,9 @@ What it answers, for a migration between server-side hosts:
   pixels still run in the browser, which Google Ads tags stay client-side.
 - SERVER container: its server container URLs, its clients (with the custom paths of the
   GTM client), its tags, and the custom templates that call the old host's domains.
-- Both: custom templates, whether a tag uses them, and the external hosts they call.
+- Both: custom templates, whether a tag uses them, and the external hosts they call; the
+  HTTP request headers the container reads, the non-standard ones flagged (a header the
+  current host adds is missing on another host, and its variable comes back empty).
 
 It reads the export only. It prints names, types, IDs and URLs, never other parameter
 values: an export can contain API tokens (Meta CAPI, HubSpot, etc.).
@@ -148,6 +150,53 @@ def audit_templates(version, old_host_domains):
 # #endregion
 
 
+# #region request_headers
+# Headers any HTTP client or load balancer sends: reading them is portable.
+STANDARD_HEADERS = {"user-agent", "referer", "referrer", "origin", "host", "accept", "accept-language",
+                    "accept-encoding", "content-type", "content-length", "cookie", "dnt",
+                    "x-forwarded-for", "x-forwarded-proto", "x-forwarded-host", "x-requested-with"}
+STANDARD_PREFIXES = ("sec-", "x-gtm-", "x-gclb-")
+HEADER_KEY = re.compile(r"^(request_?)?header(_?name)?$", re.IGNORECASE)
+HEADER_NAME = re.compile(r"^[A-Za-z0-9-]{2,64}$")
+GET_HEADER_CALL = re.compile(r"getRequestHeader\(\s*['\"]([A-Za-z0-9-]+)['\"]")
+PERMISSION_HEADER = re.compile(r'"string"\s*:\s*"headerName"\s*\}\s*\]\s*,\s*"mapValue"\s*:\s*\[\s*\{\s*"type"\s*:\s*1\s*,'
+                               r'\s*"string"\s*:\s*"([A-Za-z0-9-]+)"')
+
+
+def header_params(params, found):
+    """Header names set in a parameter tree (e.g. a Request Header variable)."""
+    for p in params or []:
+        value = p.get("value")
+        if HEADER_KEY.match(p.get("key", "")) and isinstance(value, str) and HEADER_NAME.match(value):
+            found.add(value.lower())
+        walk = p.get("map") or p.get("list")
+        if walk:
+            header_params(walk, found)
+
+
+def audit_request_headers(version):
+    """Every HTTP request header the container reads, and by what. A header a hosting
+    provider adds (geolocation, real IP, bot score) does not exist on another host: the
+    variable reading it comes back empty, with no error."""
+    read_by = {}
+    for kind in ("variable", "tag", "client"):
+        for item in version.get(kind, []):
+            found = set()
+            header_params(item.get("parameter"), found)
+            for h in found:
+                read_by.setdefault(h, set()).add(f"{kind}: {item.get('name')}")
+    for t in version.get("customTemplate", []):
+        body = t.get("templateData", "")
+        for h in set(GET_HEADER_CALL.findall(body)) | set(PERMISSION_HEADER.findall(body)):
+            read_by.setdefault(h.lower(), set()).add(f"template: {t.get('name')}")
+    out = []
+    for h in sorted(read_by):
+        standard = h in STANDARD_HEADERS or h.startswith(STANDARD_PREFIXES)
+        out.append({"header": h, "standard": standard, "read_by": sorted(read_by[h])})
+    return out
+# #endregion
+
+
 # #region template_names
 def template_names(version):
     return {str(t.get("templateId")): t.get("name") for t in version.get("customTemplate", [])}
@@ -274,6 +323,9 @@ def summarise(export, old_host_domains=()):
     out["custom_templates"] = templates
     out["old_host_domains_checked"] = list(old_host_domains)
     out["old_host_dependencies"] = [t for t in templates if t["calls_old_host"]]
+    headers = audit_request_headers(version)
+    out["request_headers_read"] = headers
+    out["non_standard_headers"] = [h for h in headers if not h["standard"]]
     return out
 # #endregion
 

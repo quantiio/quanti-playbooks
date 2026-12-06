@@ -87,6 +87,18 @@ class AuditServerExport(unittest.TestCase):
                          ["Store lookup (provider store)"])
         self.assertEqual(templates["HubSpot"]["used_by"], 1)
 
+    def test_request_headers(self):
+        heads = {h["header"]: h for h in self.out["request_headers_read"]}
+        # Variable, getRequestHeader call and template permission are all seen.
+        self.assertEqual(heads["x-geo-country"]["read_by"], ["variable: Visitor country"])
+        self.assertIn("template: Bot score", heads["x-bot-score"]["read_by"])
+        self.assertIn("cf-ipcountry", heads)
+        # Standard headers are listed, not flagged.
+        self.assertTrue(heads["user-agent"]["standard"])
+        self.assertTrue(heads["x-forwarded-for"]["standard"])
+        flagged = {h["header"] for h in self.out["non_standard_headers"]}
+        self.assertEqual(flagged, {"x-geo-country", "x-bot-score", "cf-ipcountry"})
+
     def test_active_and_paused(self):
         self.assertEqual(self.out["active_tags"], ["GA4 - page_view"])
         self.assertEqual(self.out["paused_tags"], ["HubSpot page views"])
