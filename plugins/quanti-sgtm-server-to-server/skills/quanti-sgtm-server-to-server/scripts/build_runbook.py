@@ -294,7 +294,7 @@ def todo_items(facts):
 def progress_md(facts):
     steps, cur = step_list(facts), current_step(facts)
     done = sum(1 for s, _, _ in steps if step_state(facts, s)[0] in FINISHED)
-    out = ["## Where we are", "", f"{done} of {len(steps)} steps done.", ""]
+    out = ["## Where do we stand?", "", f"{done} of {len(steps)} steps done.", ""]
     for slug, title, role in steps:
         status, note = step_state(facts, slug)
         box = "x" if status in FINISHED else " "
@@ -388,7 +388,7 @@ def progress_html(facts):
     steps, cur = step_list(facts), current_step(facts)
     done = sum(1 for s, _, _ in steps if step_state(facts, s)[0] in FINISHED)
     pct = round(100 * done / len(steps))
-    out = ['<section class="card"><h2>Where we are</h2>',
+    out = ['<section class="card"><h2>Where do we stand?</h2>',
            f'<div class="bar" role="progressbar" aria-valuenow="{pct}" aria-valuemin="0" aria-valuemax="100">'
            f'<span style="width:{pct}%"></span></div>',
            f'<p class="muted">{done} of {len(steps)} steps done</p>']

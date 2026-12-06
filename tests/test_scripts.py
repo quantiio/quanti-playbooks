@@ -173,7 +173,7 @@ class BuildRunbook(unittest.TestCase):
     def test_kickoff_without_route(self):
         # The page is made at the kickoff, before the route exists.
         out = runbook.build({"current_domain": "trk.example.com", "progress": {"kickoff": "started"}})
-        self.assertIn("## Where we are", out)
+        self.assertIn("## Where do we stand?", out)
         self.assertIn("Kickoff and prerequisites ← now", out)
         self.assertNotIn("### 6. Switch", out)
 
@@ -200,7 +200,7 @@ class BuildRunbook(unittest.TestCase):
         self.assertIn('class="st st-started now"', page)
         self.assertNotIn("<script>alert", page)  # user text is escaped
         self.assertIn("<h3>6. Switch (DNS)</h3>", page)
-        self.assertLess(page.index("How it works"), page.index("Where we are"))
+        self.assertLess(page.index("How it works"), page.index("Where do we stand?"))
 
     def test_diagram_follows_route(self):
         before = runbook.diagram_html({"current_domain": "trk.example.com", "platforms": ["GA4"]})

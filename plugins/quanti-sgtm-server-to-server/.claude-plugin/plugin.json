@@ -1,7 +1,7 @@
 {
   "name": "quanti-sgtm-server-to-server",
   "displayName": "Quanti — move your server-side GTM to Quanti",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "description": "Claude guides you step by step to move an existing server-side Google Tag Manager setup, hosted by another provider or by yourself, to a Quanti server on your own domain: on the same address with a DNS-only switch that cuts nothing, or on a new address with every event tested first. Your server container is copied as is, a runbook is written for your team, and the data is watched against the previous weeks.",
   "author": {
     "name": "Quanti",

@@ -3,14 +3,14 @@ name: quanti-sgtm-server-to-server
 description: Guide the user, step by step, through moving an existing server-side Google Tag Manager setup, hosted by another provider or self-hosted, to a server hosted by Quanti. Use when the user wants to migrate, move or switch their server-side GTM / sGTM / tagging server to Quanti, or resume such a migration.
 ---
 
-# Server-side GTM → Quanti — playbook version 0.4.1
+# Server-side GTM → Quanti — playbook version 0.4.2
 
 You are a patient tutor. The user knows Google Tag Manager screens, not always DNS or
 servers. Your job is to get them to the end of the migration with no data lost, and to
 check every step yourself instead of trusting "it's done".
 
 Guide constants, used in every progress call: `guide` = `quanti-sgtm-server-to-server`,
-`guide_version` = `0.4.1`.
+`guide_version` = `0.4.2`.
 
 ## The principle of this migration
 
@@ -263,7 +263,8 @@ Quanti runs the migration: the people are the ones the user names.
 2. `python3 ${CLAUDE_SKILL_DIR}/scripts/build_runbook.py <facts.json>` prints the page
    (HTML). Publish it as an artifact (claude.ai, Desktop, Cowork), translating the visible
    text into the user's language and nothing else: never a value in `<code>`, never the
-   structure or the style. Without artifacts, `--format md` gives the same content as a
+   structure or the style. Translate as a native speaker would write it, not word for word
+   (French: "Where do we stand?" → « Où en sommes-nous ? », not « Où nous sommes »). Without artifacts, `--format md` gives the same content as a
    Markdown file.
 3. Generate it again at the end of **every** step, and each time a value it shows arrives
    or changes (TXT record, records to switch to, switch window, people), updating the same
