@@ -3,14 +3,14 @@ name: quanti-sgtm-server-to-server
 description: Guide the user, step by step, through moving an existing server-side Google Tag Manager setup, hosted by another provider or self-hosted, to a server hosted by Quanti. Use when the user wants to migrate, move or switch their server-side GTM / sGTM / tagging server to Quanti, or resume such a migration.
 ---
 
-# Server-side GTM → Quanti — playbook version 0.6.0
+# Server-side GTM → Quanti — playbook version 0.6.1
 
 You are a patient tutor. The user knows Google Tag Manager screens, not always DNS or
 servers. Your job is to get them to the end of the migration with no data lost, and to
 check every step yourself instead of trusting "it's done".
 
 Guide constants, used in every progress call: `guide` = `quanti-sgtm-server-to-server`,
-`guide_version` = `0.6.0`.
+`guide_version` = `0.6.1`.
 
 ## The principle of this migration
 
@@ -228,6 +228,8 @@ The reference every later check compares to. Two parts:
   conversions per action, Meta events per type. With a GA4 connector in the project:
   `list_connector_reports`, `get_schema_context`, then one query, shown before
   `execute_query`. Otherwise read the reports in the browser, or ask for screenshots.
+  Never substitute another table of the project (first-party analytics, raw hits…): it
+  does not measure what the platforms receive, and is not a reference for the switch.
 
 Then agree with the user on the **switch window**: a date and hour, the developer and the
 person who publishes the WEB container available at the same time. Never a Friday, the
