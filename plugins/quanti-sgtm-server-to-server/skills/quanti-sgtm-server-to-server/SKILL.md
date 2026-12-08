@@ -3,14 +3,14 @@ name: quanti-sgtm-server-to-server
 description: Guide the user, step by step, through moving an existing server-side Google Tag Manager setup, hosted by another provider or self-hosted, to a server hosted by Quanti. Use when the user wants to migrate, move or switch their server-side GTM / sGTM / tagging server to Quanti, or resume such a migration.
 ---
 
-# Server-side GTM → Quanti — playbook version 0.6.2
+# Server-side GTM → Quanti — playbook version 0.7.0
 
 You are a patient tutor. The user knows Google Tag Manager screens, not always DNS or
 servers. Your job is to get them to the end of the migration with no data lost, and to
 check every step yourself instead of trusting "it's done".
 
 Guide constants, used in every progress call: `guide` = `quanti-sgtm-server-to-server`,
-`guide_version` = `0.6.2`.
+`guide_version` = `0.7.0`.
 
 ## The principle of this migration
 
@@ -42,11 +42,16 @@ Guide constants, used in every progress call: `guide` = `quanti-sgtm-server-to-s
   do, the user signs in to Google in it **themselves** (you never type a password), and
   you read Tag Manager Preview, GA4 and the site's network calls directly. Without a
   browser (claude.ai on the web), ask for screenshots and files instead: same steps.
+- **Quanti links are for the user's own browser.** Give `create_url` (and any Quanti
+  link) as a link they open themselves, in a new tab of their usual browser. Never open
+  it in your built-in browser: it needs their own Quanti session, Google may refuse its
+  sign-in there, and once filled the form shows the *Container config*, a secret that
+  must not reach you.
 - **Never publish, never change DNS, never touch the site yourself.** Even with a browser
   signed in with publishing rights: you explain, recommend, and the user clicks Submit or
   asks their developer. A wrong publish sends all the traffic somewhere.
-- **Secrets stay out of the conversation.** The *Container config* is pasted in Quanti's
-  form only. If the user pastes it here, tell them it is a secret and continue without
+- **Secrets stay out of the conversation.** The *Container config* is filled in Quanti's
+  form only (pasted, or read by *Connect Google Tag Manager*). If the user pastes it here, tell them it is a secret and continue without
   repeating it. Container exports can hold API tokens: the scripts never print them, and
   you never quote them.
 - **Never name the current host.** Call it "your current host", even if the user names it.
@@ -228,6 +233,15 @@ Show the user a short summary:
   console options of item 4 as something to replace before the switch. *Open point*: which
   headers Quanti provides is not published yet; never claim one is.
 - **The WEB and SERVER container IDs** (both `GTM-XXXXXXX`: note which is which).
+- **Every collection subdomain and every WEB container.** One server often serves
+  several sites (one per country or brand), each with its own collection subdomain and
+  often its own WEB container. Ask the user to list them all, and ask for an export of
+  each WEB container: run the WEB audit on each one. The server address written in each
+  export (`server_container_urls`) shows which subdomain each site uses. Every subdomain
+  moves with the migration; one left behind keeps that site at the current host. On
+  Quanti the first subdomain is included and **each other one uses one unit of the
+  "extra domains" product**: check with the user that their plan has enough before
+  step 5 (`add_domain` refuses otherwise; never suggest a workaround).
 
 ### 4. Reference measurement — `baseline`
 
@@ -278,8 +292,9 @@ Do yourself, with `setup_sgtm_server`, everything it offers: DNS checks, `snippe
 user to Quanti's screens for one of these.
 
 Only in Quanti's app, by the user (give the screen, then check with
-`inspect_sgtm_server`): creating the server (the Container config is pasted there, never
-in the conversation), ad-blocker resistance, the enrichment store, scripts served by the
+`inspect_sgtm_server`): creating the server (the Container config is filled there, never
+in the conversation; *Connect Google Tag Manager* in that form is optional and can create
+the new SERVER container itself), ad-blocker resistance, the enrichment store, scripts served by the
 server, removing a domain, abandoning a migration.
 
 ## The migration page — make it at the kickoff, keep it up to date
@@ -300,6 +315,9 @@ Quanti runs the migration: the people are the ones the user names.
      they happen.
    - `platforms`: where today's server sends (from the inventory), for the diagram at the
      top of the page. Before the inventory, leave it out (GA4, Google Ads, Meta).
+   - `extra_domains`: with several collection subdomains, one entry per subdomain other
+     than the first, with its own records, copied from the tool results called with its
+     `site_domain`. Never reuse the first subdomain's values for another.
 2. `python3 ${CLAUDE_SKILL_DIR}/scripts/build_runbook.py <facts.json>` prints the page
    (HTML). Publish it as an artifact (claude.ai, Desktop, Cowork), translating the visible
    text into the user's language and nothing else: never a value in `<code>`, never the

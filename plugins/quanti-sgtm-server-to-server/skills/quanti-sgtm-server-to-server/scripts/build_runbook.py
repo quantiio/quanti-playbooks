@@ -27,6 +27,12 @@ answers). A value not known yet is printed as "to be confirmed". Facts (all opti
   "records_before": [{"type": "CNAME", "name": "sstrk", "value": "..."}],
   "switch_records": [{"type": "A", "name": "sstrk", "value": "..."}],
   "txt_record": {"name": "_acme-challenge.sstrk", "value": "...", "deadline": "2026-12-11"},
+  "extra_domains": [{"domain": "sstrk.client.be", "zone": "client.be",   # the OTHER
+                     "records_before": [...], "txt_record": {...},       # collection
+                     "switch_records": [...]}],                          # subdomains, one
+                                                  # entry each, same fields as above;
+                                                  # values copied from the tool results
+                                                  # with site_domain = that subdomain
   "inherited_paths": [{"path": "/abc.js", "serves": "/gtm.js"}],   # [] = checked, none
                                                   # absent = not checked yet
   "web_container": "GTM-WEB", "server_container_current": "GTM-OLD",
@@ -119,6 +125,17 @@ def records_table(records, ttl=None):
 
 def who(facts, role):
     return facts.get("people", {}).get(role) or TBC
+
+
+def extras(facts):
+    """Les AUTRES sous-domaines de collecte (un site par pays ou marque)."""
+    return [d for d in facts.get("extra_domains") or [] if isinstance(d, dict)]
+
+
+def txt_table(txt):
+    if not txt:
+        return TBC + "\n"
+    return records_table([{"type": "TXT", "name": txt.get("name", TBC), "value": txt.get("value", TBC), "ttl": 60}])
 # #endregion
 
 
@@ -146,6 +163,9 @@ def summary(facts):
                    "address.")
     out += ["", "| | Before | After |", "|---|---|---|",
             f"| Collection address | {code(current)} | {code(target)} |",
+            *[f"| Collection address | {code(d.get('domain', TBC))} | "
+              + (f"{code(d.get('domain', TBC))} |" if route == "same_address" else f"{code(d.get('new_domain', TBC))} |")
+              for d in extras(facts)],
             f"| SERVER container | {code(val(facts, 'server_container_current'))} | "
             f"{code(val(facts, 'server_container_new'))} (copy) |",
             f"| WEB container | {code(val(facts, 'web_container'))} | "
@@ -178,13 +198,19 @@ def steps_same_address(facts):
     out += ["### 1. Before: keep the current records", "",
             "Write down today's records of the address. They are the rollback.", "",
             records_table(facts.get("records_before"))]
+    for d in extras(facts):
+        out += [f"{code(d.get('domain', TBC))}:", "", records_table(d.get("records_before"))]
     out += ["### 2. Prepare the address (DNS)", "",
             f"Owner: {who(facts, 'dns')}. Add this record in the zone {code(val(facts, 'zone'))}, "
             "and **change nothing else**:", "",
-            records_table([{"type": "TXT", "name": txt.get("name", TBC), "value": txt.get("value", TBC), "ttl": 60}])
-            if txt else TBC + "\n",
-            f"Add it before {txt.get('deadline', TBC)}. Quanti confirms when the address is ready to switch.", "",
-            "⚠️ Do **not** change the A/AAAA records of the address at this stage.", ""]
+            txt_table(txt),
+            f"Add it before {txt.get('deadline', TBC)}. Quanti confirms when the address is ready to switch.", ""]
+    for d in extras(facts):
+        dt = d.get("txt_record") or {}
+        out += [f"{code(d.get('domain', TBC))}: in the zone {code(d.get('zone', TBC))}, before "
+                f"{dt.get('deadline', TBC)}. Each address becomes ready on its own.", "", txt_table(dt)]
+    out += ["⚠️ Do **not** change the A/AAAA records of " + ("any of these addresses" if extras(facts) else "the address")
+            + " at this stage.", ""]
     out += ["### 3. Keep the website's loading paths", ""]
     if paths is None:
         out += [TBC, ""]
@@ -213,6 +239,12 @@ def steps_same_address(facts):
             "with these (remove any CNAME on that name):", "",
             records_table(facts.get("switch_records"), ttl),
             "Quanti detects the switch within 5 minutes.", ""]
+    if extras(facts):
+        out += ["The other addresses switch **one at a time**, each once the previous one is checked, "
+                "starting with the smallest site:", ""]
+        for d in extras(facts):
+            out += [f"{code(d.get('domain', TBC))}, in the zone {code(d.get('zone', TBC))}:", "",
+                    records_table(d.get("switch_records"), ttl)]
     out += ["### 7. Check and observe", "",
             f"Owner: {who(facts, 'tests')}. Once the switch is visible, test the journey down to a test order "
             "in Tag Manager Preview, then compare the data each day for at least 72 hours with the same weekday "
@@ -239,6 +271,9 @@ def steps_new_address(facts):
             f"Owner: {who(facts, 'dns')}. Add these records in the zone {code(val(facts, 'zone'))}; "
             "do not replace anything:", "",
             records_table(facts.get("switch_records"), 60)]
+    for d in extras(facts):
+        out += [f"{code(d.get('new_domain', TBC))}, in the zone {code(d.get('zone', TBC))}:", "",
+                records_table(d.get("switch_records"), 60)]
     out += ["### 2. Copy the server container and test", "",
             f"Owner: {who(facts, 'gtm')}. Import today's SERVER container into the new one, add the Tag "
             f"QUANTI:, set *Server container URLs* to `https://{new}`, test every event in Preview through a "
