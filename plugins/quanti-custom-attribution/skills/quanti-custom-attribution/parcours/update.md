@@ -48,19 +48,23 @@ old numbers are not kept.
 
 ## 3. Preview — `preview`
 
-create.md step 7, over the last 7 full days. Generate the preview once from the manifest
+First the plan page of the new manifest ([plan.md](plan.md)): the user sees the new
+choices and the new model of the tables, and says yes. In its "your choices" part, mark
+what changes compared with the manifest of step 1.
+
+Then create.md step 8, over the last 7 full days. Generate the preview once from the manifest
 of step 1 and once from the new one, and show the totals before and after, model by
 model. The user says yes to the difference.
 
 ## 4. Replace — `replace`
 
-create.md step 8. The generator writes `CREATE OR REPLACE PROCEDURE`: the procedure is
+create.md step 9. The generator writes `CREATE OR REPLACE PROCEDURE`: the procedure is
 replaced, the tables stay until the next run. **`run_daily: true` again**: without it,
 Quanti stops running the procedure. Check `push_sources` still lists the 5 tables.
 
 ## 5. Run and check — `check`
 
-create.md steps 9 and 10. The `run` check must say the whole history was computed (for
+create.md steps 10 and 11. The `run` check must say the whole history was computed (for
 any change but the report level). The report's totals must match the "after" of step 3.
 A removed model: its column is gone from the paths table and its rows from the report.
 Close the run.

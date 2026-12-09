@@ -233,6 +233,48 @@ class ReadOnlyQueries(unittest.TestCase):
             gen.preview(MANIFEST, SHEETS, "2026-11-24", "yesterday")
 
 
+class PlanPage(unittest.TestCase):
+    """plan.json is all the plan page may say: it must describe exactly what is created."""
+
+    def test_tables_and_columns_are_those_of_the_procedure(self):
+        plan = gen.plan(MANIFEST, SHEETS)
+        outputs = {f"quanti_agg.{o['table']}": [(c["name"], c["type"]) for c in o["columns"]]
+                   for o in C.outputs(gen.canonical(MANIFEST))}
+        self.assertEqual({t["table"]: [(c["name"], c["type"]) for c in t["columns"]] for t in plan["tables"]},
+                         outputs)
+        self.assertEqual([t["table"] for t in plan["tables"] if t["to_query"]], ["quanti_agg.llm_attr_main_report"])
+        self.assertIn(f"CREATE OR REPLACE PROCEDURE {plan['procedure']['name']}()", procedure())
+        for t in plan["tables"]:
+            self.assertTrue(t["role"] and t["grain"] and t["written"])
+
+    def test_models_follow_the_user_choices(self):
+        plan = gen.plan(MANIFEST, SHEETS)
+        paths = [c["name"] for c in plan["tables"][0]["columns"]]
+        self.assertEqual([m["key"] for m in plan["models"]],
+                         ["last_click", "last_click_non_direct", "post_click_30d", "first_click_30d",
+                          "first_click_90d", "assisted_30d"])
+        for m in plan["models"]:
+            self.assertIn(m["column"], paths)
+        self.assertEqual({m["key"] for m in plan["models"] if not m["is_additive"]}, {"post_click_30d", "assisted_30d"})
+
+    def test_choices_are_the_rules_table(self):
+        plan = gen.plan(MANIFEST, SHEETS)
+        sql = procedure()
+        for choice in plan["choices"]:
+            self.assertIn(gen.lit(choice["label"]), sql)
+        self.assertIn("demo_tag.raw_sessions", plan["source"]["sessions_table"])
+        self.assertIn("2025-12-09", plan["procedure"]["first_run"])
+
+    def test_same_input_same_plan_and_no_sql(self):
+        text = json.dumps(gen.plan(MANIFEST, SHEETS), sort_keys=True)
+        self.assertEqual(text, json.dumps(gen.plan(copy.deepcopy(MANIFEST), SHEETS), sort_keys=True))
+        self.assertNotRegex(text, r"\b(SELECT|MERGE|CREATE OR REPLACE)\b")
+
+    def test_a_bad_manifest_gives_no_plan(self):
+        with self.assertRaises(gen.ManifestError):
+            gen.plan(changed(lookback_days=10), SHEETS)
+
+
 class Refusals(unittest.TestCase):
     def refused(self, needle, **fields):
         with self.assertRaises(gen.ManifestError) as ctx:

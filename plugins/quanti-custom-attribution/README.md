@@ -18,8 +18,10 @@ channel grouping. Quanti updates them every day and checks them.
 
 Install the plugin, connect the bundled Quanti connector from the plugin's *Connectors*
 tab, then tell Claude: "I want attribution tables". Claude checks your tag data, agrees
-the models, windows and channels with you, shows you the totals of each model on a
-recent week before anything is created, then creates the tables. Count about an hour.
+the models, windows and channels with you, then shows you a plan page — a diagram of what
+will be built, your choices in plain words and the columns of each table — and the totals
+of each model on a recent week. Only after your yes does it create the tables. Count
+about an hour.
 Claude needs code execution enabled: it runs the generator that writes the SQL.
 
 ## What it runs, sends and creates
@@ -27,6 +29,8 @@ Claude needs code execution enabled: it runs the generator that writes the SQL.
 - **In Claude (code execution)**: Claude runs `generate.py`, bundled with the plugin. It
   reads the choices you made (a small JSON file) and writes the SQL; it reads nothing else
   and sends nothing anywhere. The SQL is not written by the AI: same choices, same SQL.
+  Claude also makes the plan page as an artifact in your conversation, from a file the
+  generator writes; it holds your choices and the table columns, no figure from your data.
 - **In your data warehouse**: one procedure and five tables in the `quanti_agg` dataset,
   all named `llm_attr_<name>_*`, where `<name>` is the name you choose. The procedure only
   reads the two tables of your Quanti tag and only writes these five tables, where it also

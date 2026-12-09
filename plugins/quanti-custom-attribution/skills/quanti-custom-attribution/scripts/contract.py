@@ -133,6 +133,22 @@ DESCRIPTION = {
 }
 
 
+GRAIN = {
+    "paths": "One row per conversion and contributing session",
+    "report": "One row per day of conversion, model, window and report level",
+    "rules": "One row per rule",
+    "manifest": "One row: the set",
+    "quality": "One row per check and day of run",
+}
+WRITTEN = {
+    "paths": "Conversions of the last 7 days recomputed at each run; the whole history after a change of rules",
+    "report": "Rebuilt from the paths table at each run",
+    "rules": "Rewritten at each run",
+    "manifest": "Rewritten at each run",
+    "quality": "One set of rows added per day of run",
+}
+
+
 def outputs(manifest: dict) -> list:
     """`outputs` argument of create_aggregation_view."""
     cols = columns(manifest)

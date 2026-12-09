@@ -16,6 +16,9 @@ Same manifest + same sheet = same SQL, byte for byte. The LLM never writes this 
     python3 generate.py manifest.json --out DIR --types 2026-09-01 2026-11-30
         DIR/types.sql       read-only SELECT for execute_query: every conversion type of the
                             source over the period, and whether the manifest counts it
+    python3 generate.py manifest.json --out DIR --plan
+        DIR/plan.json       what the set will be, as facts: source, procedure, choices in
+                            plain words, models, and the columns of each table. No SQL
     python3 generate.py --rebuild-query NAME
         prints a read-only SELECT for execute_query: the manifest of the set in place, as
         one JSON cell, to change it and regenerate
@@ -803,6 +806,51 @@ def types(manifest, sheets: dict, start: str, end: str, tables: dict = None) -> 
     )
 
 
+def plan(manifest, sheets: dict) -> dict:
+    """What the set will be, as facts: source, procedure, choices in plain words, and the
+    model of each table. The page shown to the user before the preview is drawn from this
+    and from nothing else, so it cannot name a table or a column the procedure will not write."""
+    manifest, sheet = prepare(manifest, sheets)
+    dataset = manifest["source"]["dataset"]
+    cols = C.columns(manifest)
+    return {
+        "name": manifest["name"],
+        "generator_version": GENERATOR_VERSION,
+        "source": {
+            "connector": sheet["sku"],
+            "sessions_table": f"{dataset}.{sheet['sessions']['table']}",
+            "conversions_table": f"{dataset}.{sheet['conversions']['table']}",
+        },
+        "procedure": {
+            "name": f"{C.DATASET}.{C.procedure(manifest['name'])}",
+            "schedule": "Every day, run by Quanti (connector Aggregation Views), 1 hour after the project's last connector",
+            "first_run": f"Reads the conversions since {manifest['history_start']} and the sessions of the "
+                         f"{manifest['lookback_days']} days before them, once",
+            "daily_run": f"Recomputes the conversions of the last {RECOMPUTE_DAYS} days",
+            "after_a_change": "The whole history is computed again at the next run",
+        },
+        "choices": [{"rule_type": t, "name": name, "label": label}
+                    for t, _, name, _, label in rules_rows(manifest, sheet)],
+        "models": [{"key": C.model_key(m), "model": m["model"], "window_days": m.get("window_days"),
+                    "column": C.flag(m), "keeps": C.model_doc(m), "is_additive": C.MODELS[m["model"]][1]}
+                   for m in manifest["models"]],
+        "tables": [{
+            "table": f"{C.DATASET}.{C.table(manifest['name'], suffix)}",
+            "role": C.DESCRIPTION[suffix],
+            "grain": C.GRAIN[suffix],
+            "written": C.WRITTEN[suffix],
+            "partition": C.PARTITION.get(suffix),
+            "to_query": suffix == "report",
+            "columns": [{"name": n, "type": t, "description": d} for n, t, d, _ in cols[suffix]],
+        } for suffix in C.SUFFIXES],
+        "not_included": [
+            "No consent filter: every visitor is included",
+            "No analytics source other than the Quanti tag",
+            "No spend, ROI, post-view, data-driven model or cross-device matching",
+        ],
+    }
+
+
 def _period(start: str, end: str) -> tuple:
     lo, hi = dlit(start), dlit(end)
     if start > end:
@@ -838,6 +886,7 @@ def main() -> None:
         mode.add_argument("--preview", nargs=2, metavar=("START", "END"))
         mode.add_argument("--channels", nargs=2, metavar=("START", "END"))
         mode.add_argument("--types", nargs=2, metavar=("START", "END"))
+        mode.add_argument("--plan", action="store_true")
         args = ap.parse_args()
         with open(args.manifest, encoding="utf-8") as f:
             manifest = json.load(f)
@@ -848,6 +897,8 @@ def main() -> None:
             files = {"channels.sql": channels(manifest, sheets, *args.channels)}
         elif args.types:
             files = {"types.sql": types(manifest, sheets, *args.types)}
+        elif args.plan:
+            files = {"plan.json": json.dumps(plan(manifest, sheets), indent=2, ensure_ascii=False) + "\n"}
         else:
             files = {"procedure.sql": procedure(manifest, sheets),
                      "outputs.json": json.dumps(C.outputs(prepare(manifest, sheets)[0]), indent=2) + "\n"}
