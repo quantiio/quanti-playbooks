@@ -1,0 +1,37 @@
+{
+  "name": "main",
+  "created_on": "2026-12-09",
+  "history_start": "2025-12-09",
+  "lookback_days": 90,
+  "source": {
+    "sheet": "webhook-tag-analytics",
+    "dataset": "demo_tag",
+    "connector_account_id": "demo-tag"
+  },
+  "conversion_types": ["purchase"],
+  "models": [
+    {"model": "first_click", "window_days": 90},
+    {"model": "last_click"},
+    {"model": "assisted", "window_days": 30},
+    {"model": "first_click", "window_days": 30},
+    {"model": "last_click_non_direct"},
+    {"model": "post_click", "window_days": 30}
+  ],
+  "direct_rule": [
+    {"field": "source", "op": "in", "values": ["(direct)"]}
+  ],
+  "channels": [
+    {"channel": "Paid search", "when": [
+      {"field": "medium", "op": "in", "values": ["cpc", "ppc"]},
+      {"field": "source", "op": "in", "values": ["google", "bing"]}
+    ]},
+    {"channel": "Paid social", "when": [
+      {"field": "source", "op": "contains", "values": ["facebook", "instagram", "meta"]},
+      {"field": "medium", "op": "starts_with", "values": ["paid", "cpc"]}
+    ]},
+    {"channel": "Organic search", "when": [{"field": "medium", "op": "in", "values": ["organic"]}]},
+    {"channel": "Direct", "when": [{"field": "source", "op": "in", "values": ["(direct)"]}]}
+  ],
+  "default_channel": "Other",
+  "report_level": ["source", "channel", "medium"]
+}

@@ -1,0 +1,8 @@
+{
+  "name": "quanti-custom-attribution",
+  "displayName": "Quanti — custom attribution tables",
+  "version": "0.1.0",
+  "description": "Claude builds, in your data warehouse, attribution tables from your Quanti tag data: every conversion with the sessions that led to it, and the conversions each channel gets under the models you choose (last click, last non-direct click, first click, post-click, assisted), with your own windows, direct rule and channel grouping. Quanti keeps them up to date every day.",
+  "author": { "name": "Quanti", "url": "https://www.quanti.io" },
+  "license": "MIT"
+}
