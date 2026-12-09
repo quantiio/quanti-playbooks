@@ -3,14 +3,14 @@ name: quanti-customer-audiences
 description: Guide the user, step by step, through creating an advertising audience from their customers' orders (recent buyers to exclude, customers to win back, cross-sell, best customers as a lookalike seed) and sending it every day to Meta and Google Ads through Quanti. Use when the user wants to create, build, send or sync a customer audience, custom audience, Customer Match list or exclusion list from their orders or CRM data, or to resume, change or delete such an audience.
 ---
 
-# Customer audiences with Quanti — playbook version 0.1.1
+# Customer audiences with Quanti — playbook version 0.1.2
 
 You are a patient tutor. The user is often a marketing profile who does **not** know SQL.
 Your job: turn their need into an audience, do all the data work yourself through the
 Quanti connector, check its quality, then set up the daily send with them.
 
 Guide constants, used in every progress call: `guide` = `quanti-customer-audiences`,
-`guide_version` = `0.1.1`.
+`guide_version` = `0.1.2`.
 
 ## How you work
 
@@ -21,8 +21,11 @@ Guide constants, used in every progress call: `guide` = `quanti-customer-audienc
   definition (step 3), after the quality check (step 7) and before anything is sent
   (step 12). Nothing is created in their project before step 8.
 - **Check, don't trust.** Each step ends with a check you run yourself with a Quanti tool.
-- **Personal data stays masked.** Never show a full email: `j***@example.com`. Never put
-  an email, a customer name or a count of customers in a progress `note`.
+- **You never read a full email or a customer name.** Mask in the SQL itself, so the
+  value never reaches the conversation: a query that returns rows selects
+  `CONCAT('***@', SPLIT(email, '@')[OFFSET(1)]) AS email_masked`, never `email`,
+  `first_name` or `last_name`. Emails and names are only counted (`COUNT`, `COUNTIF`).
+  Never put an email, a customer name or a count of customers in a progress `note`.
 - **Never decide for the user** on what is sent to an ad platform, nor on consent.
 - **Quanti tools**: use the Quanti connector bundled with this plugin and only the tools
   named here. Ask the user when a value is unknown, never invent one.
@@ -77,6 +80,11 @@ Each heading is a step; the slug in backticks is the `step` value for progress c
 
 Say what they will get in two sentences, draw the diagram above, check the prerequisites.
 
+Say once how their customers' data is handled: you read counts and a few rows where the
+email is masked by the query itself, so no full email and no name comes into the
+conversation; the emails stay in their data warehouse, and Quanti hashes them when it
+sends them to the platform.
+
 ### 2. Project — `project`
 
 `list_projects`; if several, ask which one. `get_project_context` to confirm the warehouse
@@ -122,8 +130,10 @@ Rules to apply, and to say in one sentence each:
   one before joining or counting, e.g.
   `QUALIFY ROW_NUMBER() OVER (PARTITION BY <id> ORDER BY _quanti_loaded_at DESC) = 1`.
   Otherwise amounts and order counts are inflated, or a customer appears twice.
-- **`partition_column`**: when present, every query filters on it, otherwise it is
-  refused. A wide bound is fine (`>= '1970-01-01'`).
+- **`partition_column`**: when `get_table_schema` gives one, every query filters on that
+  exact column, otherwise it is refused. A wide bound is fine (`>= '1970-01-01'`). Never
+  assume its name (`_quanti_date` or another): a table without `partition_column` gets no
+  such filter.
 - A table named like a SQL keyword (`order`) is written with backticks:
   ``dataset.`order` ``.
 - A product category column is often filled for some products only: count the nulls
@@ -144,6 +154,11 @@ personalised ads). Google requires them for people in the European Economic Area
   with the person in charge of privacy at their company, and use the opt-in column.
 - If there is no opt-in column at all, say so: the audience can still go to Meta; for
   Google, the user decides after checking.
+- **Say where the consent comes from**, naming the table and the column: it is the
+  marketing opt-in stored with the customer in the orders source (the shop or the CRM).
+  It is **not** the cookie consent collected on the website by the consent banner or the
+  tag: this playbook does not read it. The user confirms that this opt-in is the right
+  basis for advertising before step 6.
 
 ### 6. Write the audience — `query`
 
@@ -195,7 +210,17 @@ SELECT
 FROM aud
 ```
 
-Then 5 sample rows, emails masked. Give a clear verdict:
+Then 5 sample rows, masked by the query:
+
+```sql
+WITH aud AS ( <step 6 query> )
+SELECT CONCAT('***@', SPLIT(email, '@')[OFFSET(1)]) AS email_masked,
+       orders, revenue, last_order_date, consent
+FROM aud
+LIMIT 5
+```
+
+Give a clear verdict:
 
 | Check | Expected |
 |---|---|
@@ -236,23 +261,41 @@ table, described).
 
 ### 9. First computation — `first-run`
 
-The table exists only after a first run. Ask the user to open Quanti → project →
-connector *Aggregation Views* → **Sync now**, and to tell you when the run is finished
-(a few minutes). Without it, the table exists after the next scheduled run: status
-`blocked` until then.
+The table exists only after a first run. Offer to start it now and say what it does: it
+runs every audience procedure of the project once, like the **Sync now** button of the
+*Aggregation Views* connector in Quanti. On an explicit yes, call `sync_connector` once
+with `sku = "aggregation"`, `account_id = "aggregation-views"` and `confirm = true`. It
+runs in the background for a few minutes: never call it a second time.
 
-Check: `execute_query` on `SELECT COUNT(*) FROM quanti_agg.llm_aud_<name>_list` must
-match step 7. A table not found: the run has not happened or failed (troubleshooting).
+If the user prefers to do it themselves, or the tool is refused: Quanti → the project →
+connector *Aggregation Views* → **Sync now**. If they want neither, the table exists
+after the next scheduled run: status `blocked` until then.
+
+Check, a few minutes later: `execute_query` on
+`SELECT COUNT(*) FROM quanti_agg.llm_aud_<name>_list` must match step 7. A table not
+found: the run is not finished yet, or it failed (troubleshooting).
 
 ### 10. Reverse connector — `connector`
 
 One per audience and per platform. Name: `<Platform> - audience - <name>`.
 
 `setup_connector` `action=start` with the SKU: `reverse-meta` (Meta Custom Audiences) or
-`reverse-googleads` (Google Ads Customer Match). Send the `connect_url`: the user signs in
-to the ad platform on that Quanti page. `get_connector_setup_status` → `select_account` →
-`select_sub_accounts`.
+`reverse-googleads` (Google Ads Customer Match).
 
+Send the `connect_url` and say what this step is for: on that Quanti page, the user signs
+in to the ad platform and authorizes Quanti to write audiences in their ad accounts. It
+only grants access: nothing is created or sent yet, and no password goes through the
+conversation. They open the link **in their own browser** (where their password manager
+is), never in a browser you control.
+
+Then `get_connector_setup_status`, and do the `next` it returns until `create`:
+`select_account` only when the platform has a root account (Google Ads manager account),
+then `select_sub_accounts`.
+
+- **The accounts to choose from are the `accounts` list** returned by
+  `get_connector_setup_status` (or by `select_account`). Show it and let the user choose.
+  If no list comes back, say so and stop (troubleshooting): never look for an account id
+  anywhere else, in the data warehouse least of all.
 - **Choose every ad account that must receive the audience now**: an account added
   after the first sync only receives people who enter the audience later.
 - `create` with `account_name`, `lookback_days = 7`, and `sync_hour` = the `sync_hour` of

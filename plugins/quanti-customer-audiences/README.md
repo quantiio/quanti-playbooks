@@ -26,11 +26,15 @@ about an hour, plus a check the next day after the first send. You can stop at a
 ## What it sends, and where
 
 - **Your customers' data stays in your data warehouse.** Claude reads counts and a few
-  sample rows to check the audience, with emails partly masked in the conversation.
+  sample rows to check the audience. The queries it runs mask the emails themselves
+  (`***@domain`) and leave out the names: Claude is instructed never to read a full email.
 - **The Quanti connector** creates, in your project, the procedure Quanti runs every day
   to keep the audience up to date, and the connector that sends it, with your own Quanti
-  account. Emails are
-  hashed by Quanti before they are sent to Meta or Google.
+  account. With your agreement, Claude starts the first run of that procedure, like the
+  *Sync now* button of the Quanti app. Emails are hashed by Quanti before they are sent
+  to Meta or Google.
+- **Consent** comes from the marketing opt-in stored with your customers in your orders
+  data. The cookie consent collected on your website is not read.
 - **Your progress is saved in your Quanti account**: the steps you went through, their
   status, and short notes on why a step was blocked. No email, audience content or
   personal data is stored in the notes.

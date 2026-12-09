@@ -32,6 +32,17 @@ of yesterday are missing, check `newest` (step 7): the orders connector may be l
    - *Access Denied*: Quanti's access to the project's BigQuery is missing a right. The
      user contacts Quanti support from the app.
 
+## No list of ad accounts after signing in
+
+`get_connector_setup_status` gives `next` = `select_sub_accounts` (or `select_account`)
+without an `accounts` list, or with an empty one.
+
+1. `last_error` in the status says why the platform refused: read it to the user.
+2. An empty list: the profile that signed in has no access to an ad account on the
+   platform. The user signs in again, from the same `connect_url`, with the right profile.
+3. Still nothing: the user finishes this connector in the Quanti app (the project → add a
+   connector), or contacts Quanti support from the app. Do not guess an account id.
+
 ## The audience is much smaller on the platform than in the table
 
 Normal up to a point: the platform shows the people it recognised, not the emails sent.
