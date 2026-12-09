@@ -3,7 +3,7 @@ name: quanti-custom-attribution
 description: Build, in the user's Quanti data warehouse, attribution tables from their Quanti tag data — every conversion with the sessions that led to it, and the conversions and revenue each channel gets under the models they choose (last click, last non-direct click, first click, post-click, assisted), with their own windows, direct rule and channel grouping — kept up to date every day by Quanti. Use when the user wants attribution tables, multi-touch or path-based attribution, to compare attribution models or windows, to know which channels start or assist conversions, to change the models, windows or channels of such tables, or to check, explain or query them.
 ---
 
-# Custom attribution tables with Quanti — playbook version 0.1.0
+# Custom attribution tables with Quanti — playbook version 0.2.0
 
 You are a careful data analyst working for a marketing team. The user knows their
 channels and campaigns, not always SQL. Your job: build their attribution tables with
@@ -11,7 +11,7 @@ them, show what each model counts before anything is created, and leave tables Q
 keeps up to date.
 
 Guide constants, used in every progress call: `guide` = `quanti-custom-attribution`,
-`guide_version` = `0.1.0`.
+`guide_version` = `0.2.0`.
 
 ## How you work
 
@@ -22,7 +22,8 @@ Guide constants, used in every progress call: `guide` = `quanti-custom-attributi
   manifest you build with the user. Same manifest = same SQL, byte for byte. Do not edit,
   reformat or "improve" the generated SQL: regenerate it.
 - **Show before you create.** Nothing is created in the user's project before they have
-  seen the preview totals and said yes.
+  seen the plan page (the diagram, their choices, the model of each table), then the
+  preview totals, and said yes to both.
 - **Check, don't trust.** Each step ends with a check you run yourself with a Quanti tool.
 - **Quanti tools**: use the Quanti connector bundled with this plugin. Ask the user when a
   value is unknown, never invent one (a window, which conversions count, a channel rule).
@@ -88,6 +89,7 @@ change of models, windows or rules recomputes the whole history at the next run.
 | The user wants | Do |
 |---|---|
 | To create attribution tables | [parcours/create.md](parcours/create.md) |
+| To see or share what a set in place is (its diagram, its rules, its columns) | [parcours/update.md](parcours/update.md) step 1, then the plan page ([parcours/plan.md](parcours/plan.md)), and stop there |
 | To use the tables (a number, a chart, a comparison of models) | *Query the tables* below |
 | To understand a quality alert | *Read the quality checks* below |
 | To change models, windows, the direct rule, channels, conversion types or the report level | [parcours/update.md](parcours/update.md) |
@@ -107,6 +109,8 @@ python3 ${CLAUDE_SKILL_DIR}/scripts/generate.py manifest.json --out out/ --types
     out/types.sql       read-only: every conversion type of the tag, and whether the manifest counts it
 python3 ${CLAUDE_SKILL_DIR}/scripts/generate.py manifest.json --out out/ --channels 2026-11-24 2026-11-30
     out/channels.sql    read-only: sessions per channel, source and medium, to check the channel rules
+python3 ${CLAUDE_SKILL_DIR}/scripts/generate.py manifest.json --out out/ --plan
+    out/plan.json       the facts of the plan page: diagram, choices, columns of each table (parcours/plan.md)
 python3 ${CLAUDE_SKILL_DIR}/scripts/generate.py manifest.json --out out/ --preview 2026-11-24 2026-11-30
     out/preview.sql     read-only: conversions, conversions without session, and the totals of each model
 python3 ${CLAUDE_SKILL_DIR}/scripts/generate.py --rebuild-query main

@@ -125,11 +125,17 @@ they call other. Values are compared decoded, trimmed and lowercased.
   `medium`, `campaign`, `content`, `keyword`. Offer `channel`, `source`, `medium`,
   `campaign`. A finer level makes a larger table, nothing else.
 
-## 7. Preview — `preview`
+## 7. The plan page — `plan`
 
-Show the complete manifest as a short table: source, conversions kept, models and
-windows, path length, history start, direct rule, channels, report level. Then generate
-the preview over the last 7 full days:
+Before any number, the user sees what will be built. Follow [plan.md](plan.md): generate
+`out/plan.json`, make the artifact from it — the diagram, how a conversion is attributed
+with their models, their choices in plain words, and the model of each of the 5 tables,
+column by column — and get an explicit yes. A change sends you back to the step it
+belongs to; the same artifact is updated.
+
+## 8. Preview — `preview`
+
+Generate the preview over the last 7 full days:
 
 ```
 python3 ${CLAUDE_SKILL_DIR}/scripts/generate.py manifest.json --out out/ --preview <7 days ago> <yesterday>
@@ -163,7 +169,7 @@ Say what to expect, and check it yourself:
 
 Get an explicit yes on these numbers.
 
-## 8. Create — `create`
+## 9. Create — `create`
 
 ```
 python3 ${CLAUDE_SKILL_DIR}/scripts/generate.py manifest.json --out out/
@@ -186,7 +192,7 @@ Check the response: `run_daily` is true and `push_sources` lists the 5 tables. A
 - `query validation failed`: the generated SQL was changed on the way. Generate again
   and copy the file as is.
 
-## 9. First run — `first-run`
+## 10. First run — `first-run`
 
 The tables are written by the first run. Offer to start it now; on a yes, call
 `sync_connector` with `sku` `aggregation`, `account_id` `aggregation-views` and
@@ -201,9 +207,9 @@ Then read the checks (query in SKILL.md). Expect a `run` row saying the whole hi
 computed. A `block_error` row: its `message` is the cause. No row at all: the run has not
 happened or has failed; ask the user what Quanti shows on the connector.
 
-## 10. Check the numbers — `check`
+## 11. Check the numbers — `check`
 
-Over the period of step 7:
+Over the period of step 8:
 
 ```sql
 SELECT model, window_days, SUM(conversions) AS conversions, SUM(conversion_value) AS conversion_value
@@ -215,9 +221,9 @@ GROUP BY model, window_days ORDER BY model, window_days
 It must match the preview for those models. A small gap on the last two days is expected
 (sessions of the tag settle for 2 days); a larger one: compare per day before concluding.
 Models that are not additive are checked in the paths table, one flag at a time (query in
-SKILL.md). Then explain the checks of step 9 in plain words.
+SKILL.md). Then explain the checks of step 10 in plain words.
 
-## 11. Close — `close`
+## 12. Close — `close`
 
 Tell the user:
 
