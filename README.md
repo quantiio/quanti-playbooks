@@ -13,5 +13,6 @@ then enter `quantiio/quanti-playbooks`. Pick the playbooks you need from the lis
 |---|---|
 | `quanti-smoke-test` | Internal test plugin (staging), not for clients |
 | `quanti-ads-aggregation` | Ad platform aggregation tables (every ad platform of the project) |
+| `quanti-custom-attribution` | Attribution tables from the Quanti tag: models, windows and channels of your choice (not yet run on a real project) |
 
 Migration playbooks for server-side Google Tag Manager are in preparation.

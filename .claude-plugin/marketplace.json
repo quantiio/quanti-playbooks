@@ -30,6 +30,11 @@
       "name": "quanti-sgtm-client-to-server",
       "source": "./plugins/quanti-sgtm-client-to-server",
       "description": "Move a site from Google Tag Manager in the browser to server-side tagging with Quanti, step by step."
+    },
+    {
+      "name": "quanti-custom-attribution",
+      "source": "./plugins/quanti-custom-attribution",
+      "description": "Build attribution tables from your Quanti tag data: each conversion with the sessions that led to it, and what each channel gets under the models, windows and channel grouping you choose, step by step, without writing SQL."
     }
   ]
 }

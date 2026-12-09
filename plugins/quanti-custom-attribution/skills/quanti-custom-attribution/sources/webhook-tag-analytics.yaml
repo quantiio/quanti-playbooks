@@ -1,0 +1,44 @@
+# Mapping sheet of the Quanti tag (connector webhook-tag-analytics).
+# Column names come from the connector's declared schema; this sheet has not been run on
+# real data yet: status draft.
+sku: webhook-tag-analytics
+status: draft
+sheet_version: 1
+
+sessions:
+  table: raw_sessions
+  partition: {column: datetime, type: TIMESTAMP}
+  columns:
+    session_id: session_id
+    visitor_id: visitor_id
+    user_id: user_id
+    datetime: datetime
+    source: s_source
+    medium: s_medium
+    campaign: s_campaign
+    content: s_content
+    keyword: s_keyword
+
+conversions:
+  table: raw_hits
+  # Partitioned on the day the hit was loaded, not the day it happened: one day of margin.
+  partition: {column: _quanti_date, type: DATE, margin_days: 1}
+  columns:
+    conversion_id: conversion_id
+    visitor_id: visitor_id
+    user_id: user_id
+    datetime: datetime
+    value: conversion_value
+    type: conversion_type
+
+# What the skill proposes as the direct rule for this source.
+direct_default:
+  - {field: source, op: in, values: ["(direct)"]}
+
+pitfalls:
+  - "Sessions and hits appear once the session has expired (30 minutes without a hit), and a session can still change for 2 days. The procedure recomputes the conversions of the last 7 days."
+  - "A new session starts after 30 minutes without a hit, or when the utm_source changes."
+  - "source and medium are computed by Quanti from the first hit: utm_source, else a Google click identifier (google / cpc), else a search engine (organic), else the referrer (referral), else (direct) / (none)."
+  - "A missing utm_campaign, utm_content, utm_term reads (not set). UTM values are stored as they are in the URL; the generator decodes them."
+  - "visitor_id is one browser. user_id is the last non-empty value of the session. Both are present whatever the visitor's consent."
+  - "Dates and times are UTC."
