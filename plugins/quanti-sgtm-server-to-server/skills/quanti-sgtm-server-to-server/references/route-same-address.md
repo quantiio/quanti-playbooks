@@ -44,17 +44,31 @@ them yet: no tag at all, for as long as the DNS keeps the change. `inspect_sgtm_
 1. `inspect_sgtm_server` `action: "check_domain"` with the `zone` and the **current**
    subdomain. `already_resolves_to` shows the current host: expected here, say so.
    `quota.can_create` false: a Track seat is needed (`blocked`).
-2. In Tag Manager, create a **new SERVER container** (target platform *Server*), e.g.
-   "<site>, server, Quanti". Copy its *Container config* (Manually provision tagging
-   server). It is not the `GTM-XXXXXXX` ID.
+2. The server runs a **new SERVER container**, filled at A4 with a copy of today's. Never
+   today's container itself: the copy is adapted without touching production. Two ways
+   to get it, the user chooses:
+   - **in Quanti's form** (next item): *Connect Google Tag Manager* → *Create a new
+     server container*. Quanti creates it in their account when they click *Create
+     server*; nothing to copy. Quanti never publishes in their account;
+   - **by hand**: in Tag Manager, create it (target platform *Server*), e.g. "<site>,
+     server, Quanti", and copy its *Container config* (Manually provision tagging
+     server). It is not the `GTM-XXXXXXX` ID.
+   Either way it is empty until A4: say so.
 3. `inspect_sgtm_server` `action: "start"` with the current subdomain, `region` (`fr-par`
    unless most visitors are far from Paris: `nl-ams`, `pl-waw`) and **`migration: true`**.
-   Send the user the `create_url` and walk them through `user_steps`: the question "Is
-   this subdomain already used by a server-side tagging server?" is pre-answered Yes;
-   the *Container config* is pasted there, never here. Under that answer, the form also
-   offers the loading paths of A2: they can be filled there or later.
+   Send the user the `create_url`, to open in their own browser, and walk them through
+   `user_steps`: the question "Is this subdomain already used by a server-side tagging
+   server?" is pre-answered Yes; the *Container config* is filled there, never here.
+   Under that answer, the form also offers the loading paths of A2: they can be filled
+   there or later. If they connected Google, the form also lists their WEB containers:
+   ticking them is optional on this route (they are only declared on the server, nothing
+   is written in Tag Manager).
 4. `inspect_sgtm_server` `action: "list"` to find the server; record `sgtm_server_id`.
    `status` says `pending_dns` with `next: "migration"`: normal, the server waits for A3.
+5. **Other collection subdomains** (step 3 listed them): for each one,
+   `setup_sgtm_server` `action: "add_domain"` (`zone`, `subdomain`). On a migrating
+   server it gives **no** A/AAAA record, on purpose: each one is prepared at A3 like the
+   first. `status` → `extra_domains` lists them.
 
 Rollback: delete the server in Quanti. Nothing has changed for visitors.
 
@@ -78,6 +92,11 @@ or the site loses all its tags at the switch.
 Skip with `skipped` when the site loads GTM from Google or a standard path.
 
 ## A3. Prepare the address — `prepare-domain`
+
+With several subdomains, do this step for **each one**, passing `site_domain` (the
+subdomain's full name) to `prepare_migration` and `check_migration`; without it, they
+act on the first subdomain. Each subdomain has its own TXT record, in its own zone, and
+becomes ready on its own.
 
 1. `setup_sgtm_server` `action: "prepare_migration"`. Give the user `txt_record` as a short
    message they can forward to whoever manages the DNS: the zone, the record (type TXT,
@@ -108,10 +127,11 @@ As step B2 of [route-new-address.md](route-new-address.md), with one difference:
 file (`quanti-tag` is recorded as its own step).
 
 If the site keeps a loading path (A2) or loads `/gtm.js` from this address, the new
-container **must** have a client *Google Tag Manager: Web Container* allowing the WEB
-container ID (step 3 says whether the export has one). Missing: add it in the new
-container (Clients → New → *Google Tag Manager: Web Container*, the WEB container ID in
-*Allowed container IDs*). It is the one change allowed to the copy, because the current
+container **must** have a client *Google Tag Manager: Web Container* allowing **every**
+WEB container ID the server serves (step 3 says whether the export has one, and lists
+the WEB containers). Missing: add it in the new container (Clients → New → *Google Tag
+Manager: Web Container*, each WEB container ID in *Allowed container IDs*). One ID
+forgotten: that site loses every tag at the switch. It is the one change allowed to the copy, because the current
 host did this job outside the container; without it the loader answers 400 after the
 switch and the site loses every tag.
 
@@ -143,6 +163,10 @@ reach every visitor. 300 seconds during the observation is a good default; they 
 it at the end.
 
 ## A6. Switch — `switch`
+
+With several subdomains, switch them **one at a time**, each with its own
+`switch_records` and `check_migration` (`site_domain`). Start with the smallest site:
+a problem shows up on little traffic, and the others are still untouched.
 
 In the agreed window, the DNS person replaces the A/AAAA records of the name with
 `switch_records` (and removes any CNAME on that name), with the TTL agreed at A5. Nothing

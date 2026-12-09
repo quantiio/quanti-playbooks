@@ -155,6 +155,19 @@ class BuildRunbook(unittest.TestCase):
         self.assertIn("Do **not** change the A/AAAA", out)
         self.assertNotIn("developer", out.lower().split("## steps")[0])  # no developer on this route
 
+    def test_extra_domains_each_get_their_records(self):
+        # Several sites: each address has its own TXT and switch records, in its own zone.
+        facts = dict(self.FACTS)
+        facts["extra_domains"] = [{"domain": "trk.example.be", "zone": "example.be",
+                                   "records_before": [{"type": "CNAME", "name": "trk", "value": "be.oldhost.io"}],
+                                   "txt_record": {"name": "_acme-challenge.trk", "value": "tok-be"},
+                                   "switch_records": [{"type": "A", "name": "trk", "value": "203.0.113.9"}]}]
+        out = runbook.build(facts)
+        for want in ("`trk.example.be`", "`example.be`", "`tok-be`", "`be.oldhost.io`", "`203.0.113.9`", "one at a time"):
+            self.assertIn(want, out)
+        self.assertIn("any of these addresses", out)
+        self.assertIn("`tok-123`", out)  # the first address is still there
+
     def test_unknown_values_are_marked(self):
         out = runbook.build({"route": "same_address", "current_domain": "trk.example.com"})
         self.assertIn("to be confirmed", out)

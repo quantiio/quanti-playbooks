@@ -38,12 +38,20 @@ Steps are numbered B1 to B8; the slug in backticks is the `step` value for progr
    `sgtm`, `tagging`, `analytics`, `tracking`, `collect`, names filter lists already
    know; never `www`. `already_resolves_to` must be empty. `quota.can_create` false: a
    Track seat is needed (`blocked`).
-3. In Tag Manager, create a **new SERVER container** (target platform *Server*), e.g.
-   "<site>, server, Quanti". Copy its *Container config* (Manually provision tagging
-   server). It is not the `GTM-XXXXXXX` ID.
+3. The server runs a **new SERVER container**, filled at B2. Two ways to get it, the
+   user chooses: in Quanti's form (next item), *Connect Google Tag Manager* → *Create a
+   new server container*, created when they click *Create server*; or by hand in Tag
+   Manager (target platform *Server*, e.g. "<site>, server, Quanti"), copying its
+   *Container config* (Manually provision tagging server; not the `GTM-XXXXXXX` ID).
 4. `inspect_sgtm_server` `action: "start"` (name, zone, subdomain, region: `fr-par` unless
-   most visitors are far from Paris: `nl-ams`, `pl-waw`). Send the user the `create_url`
-   and walk them through `user_steps`: the *Container config* is pasted there, never here.
+   most visitors are far from Paris: `nl-ams`, `pl-waw`). Send the user the `create_url`,
+   to open in their own browser, and walk them through `user_steps`: the *Container
+   config* is filled there, never here.
+   ⚠️ If they connected Google, the form offers to prepare their WEB containers: on this
+   route, **tick none**. It would only change the Google tag, while step 3 may have found
+   the server address elsewhere too (constants, custom HTML), and the WEB change belongs
+   to B4, tested before the switch. A workspace prepared there, published by mistake,
+   would send the traffic to a server not replicated yet.
 5. `inspect_sgtm_server` `action: "list"` to find the server; record `sgtm_server_id`.
 6. `inspect_sgtm_server` `action: "status"` gives `dns_to_create`: an **A** and an
    **AAAA**, never a CNAME, both required. Give them exactly, with their `notes`, to
@@ -53,6 +61,10 @@ Steps are numbered B1 to B8; the slug in backticks is the `step` value for progr
    `setup_sgtm_server` `action: "check_dns"`; fix what it reports.
 7. Poll `status` every minute or two while `issuing_certificate` or `starting` (up to 15
    minutes on first start). `active` → next step. `error` → troubleshooting.
+8. **Several sites** (step 3 listed their subdomains): one new subdomain per site, in its
+   own domain. For each other one, `setup_sgtm_server` `action: "add_domain"` (`zone`,
+   `subdomain`), then its A/AAAA records and `check_domain_dns` (`site_domain`), as above.
+   These names are new: adding their records cuts nothing.
 
 Rollback: delete the server in Quanti. The current host has not been touched.
 
@@ -102,7 +114,8 @@ makes the three-point check possible.
 
 ### B4. Test the new server in Preview — `preview-test`
 
-1. In the **WEB** container, create a workspace "Switch to Quanti". Replace the current
+1. In the **WEB** container (each WEB container, with several sites: its own new
+   subdomain), create a workspace "Switch to Quanti". Replace the current
    server address with the new one **everywhere step 3 found it**. Do not publish: this
    workspace serves the Preview now and the switch later.
    ⚠️ A Submit here would send all the traffic to the new server before the test is over.
