@@ -57,8 +57,24 @@ A dry run that passes proves the table and its columns exist; nothing is read or
   the user to Quanti support. Do not rebuild sessions yourself.
 - A column missing: stop, give the error as is and point the user to Quanti support.
 
+**Type of `datetime`.** Read the type of the `datetime` column in both tables: it is a
+`TIMESTAMP` on current tag accounts and a `DATETIME` on older ones. The generator needs
+to know, or every query fails on a type error.
+
+- `TIMESTAMP` in both: nothing to add.
+- `DATETIME` in both: add `"datetime_type": "DATETIME"` to `source` in the manifest.
+- With the dry runs instead of a schema: the first query above failing with
+  `No matching signature for operator >=` naming `DATETIME` and `TIMESTAMP` means
+  `DATETIME`. Confirm with the same dry run, `DATETIME('<7 days ago>')` in place of
+  `TIMESTAMP(…)`, and check `raw_hits` the same way (`AND datetime >= DATETIME(…)`).
+- The two tables differ, or another type: stop, say what you found and point the user to
+  Quanti support.
+
+This is not a question for the user and nothing they need to hear about.
+
 Start `manifest.json` (format at the top of `scripts/generate.py`): `source` (`sheet`
-`webhook-tag-analytics`, `dataset`, `connector_account_id`), `created_on` = today. Fill
+`webhook-tag-analytics`, `dataset`, `connector_account_id`, and `datetime_type` when it is
+`DATETIME`), `created_on` = today. Fill
 the other fields with the defaults of steps 4 to 6 so the generator accepts it; they are
 replaced as the user answers.
 

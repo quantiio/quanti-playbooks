@@ -159,6 +159,56 @@ class Logic(unittest.TestCase):
         self.assertNotIn("consent", procedure().replace("whatever the visitor\\'s consent", ""))
 
 
+class DatetimeSource(unittest.TestCase):
+    """Older tag accounts store `datetime` as a DATETIME (seen in production on two projects,
+    2026-12-15). BigQuery refuses to compare a DATETIME with a TIMESTAMP."""
+
+    DT = changed(source=dict(MANIFEST["source"], datetime_type="DATETIME"))
+
+    def test_timestamp_is_the_default_and_changes_nothing(self):
+        explicit = changed(source=dict(MANIFEST["source"], datetime_type="TIMESTAMP"))
+        self.assertEqual(procedure(), procedure(explicit))
+        self.assertNotIn("datetime_type", gen.canonical(explicit)["source"])
+        m, sheet = gen.prepare(MANIFEST, SHEETS)
+        self.assertEqual(gen.fingerprint(m, sheet), gen.fingerprint(gen.canonical(explicit), sheet))
+
+    def test_bounds_are_written_in_the_column_type(self):
+        sql = gen.preview(self.DT, SHEETS, *PERIOD)
+        self.assertIn("h.datetime >= DATETIME(DATE '2026-11-24')", sql)
+        self.assertIn("h.datetime < DATETIME(DATE_ADD(DATE '2026-11-30', INTERVAL 1 DAY))", sql)
+        self.assertIn("x.datetime >= DATETIME(DATE_SUB(DATE '2026-11-24', INTERVAL 90 DAY))", sql)
+        # The DATE partition of the hits does not depend on it.
+        self.assertIn("h._quanti_date <= DATE_ADD(DATE '2026-11-30', INTERVAL 1 DAY)", sql)
+
+    def test_no_source_column_meets_a_timestamp_bound(self):
+        for sql in (procedure(self.DT), gen.preview(self.DT, SHEETS, *PERIOD),
+                    gen.channels(self.DT, SHEETS, *PERIOD), gen.types(self.DT, SHEETS, *PERIOD)):
+            self.assertNotRegex(sql, r"\b[hx]\.datetime\s*[<>]=?\s*TIMESTAMP\(")
+
+    def test_values_are_read_as_timestamps(self):
+        # Downstream (TIMESTAMP_SUB, TIMESTAMP_DIFF, the TIMESTAMP columns of the paths
+        # table) is the same for both types.
+        sql = procedure(self.DT)
+        self.assertIn("TIMESTAMP(h.datetime) AS conversion_at", sql)
+        self.assertIn("TIMESTAMP(x.datetime) AS session_at", sql)
+        self.assertEqual(C.outputs(gen.canonical(self.DT)), C.outputs(gen.canonical(MANIFEST)))
+
+    def test_it_is_kept_when_read_back_and_changes_the_fingerprint(self):
+        stored = gen.manifest_json(gen.canonical(self.DT))
+        self.assertIn('"datetime_type":"DATETIME"', stored)
+        self.assertEqual(procedure(self.DT), procedure(stored))
+        (m, sheet), (dt, _) = gen.prepare(MANIFEST, SHEETS), gen.prepare(self.DT, SHEETS)
+        self.assertNotEqual(gen.fingerprint(m, sheet), gen.fingerprint(dt, sheet))
+
+    def test_refusals(self):
+        for bad in ("DATE", "datetime", "", None):
+            with self.assertRaises(gen.ManifestError) as ctx:
+                procedure(changed(source=dict(MANIFEST["source"], datetime_type=bad)))
+            self.assertIn("source.datetime_type", str(ctx.exception))
+        with self.assertRaises(gen.ManifestError):
+            procedure(changed(source=dict(MANIFEST["source"], timezone="Europe/Paris")))
+
+
 class ServerRules(unittest.TestCase):
     def test_only_allowed_statements(self):
         for stmt in statements(procedure()):
