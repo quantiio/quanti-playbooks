@@ -31,6 +31,9 @@ manifest.json:
       "lookback_days": 90,                 # length of a path; at least the longest window
       "source": {"sheet": "webhook-tag-analytics", "dataset": "my_tag_dataset",
                  "connector_account_id": "my-tag-account"},
+                                           # + "datetime_type": "DATETIME" in source when the
+                                           # `datetime` column of the two tables is a DATETIME
+                                           # (older tag accounts); left out = TIMESTAMP
       "conversion_types": ["purchase"],    # [] = every conversion type
       "models": [                          # windows are chosen by the user
         {"model": "last_click"},
@@ -71,6 +74,9 @@ MAX_HISTORY_MONTHS = 12
 MAX_DAYS = 365
 FIELDS = ["source", "medium", "campaign", "content", "keyword"]
 OPS = ("in", "starts_with", "contains")
+# Type of the source's `datetime` columns. BigQuery never compares one with the other:
+# bounds are written in the column's own type, values are read as TIMESTAMP (UTC).
+TIME_TYPES = ("TIMESTAMP", "DATETIME")
 
 _IDENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _NAME = re.compile(r"^[a-z][a-z0-9_]{0,29}$")
@@ -159,7 +165,7 @@ def check_sheet(sheet) -> dict:
                             ((spec.get("partition") or {}).get("column"), f"{part}.partition.column")):
             need(isinstance(value, str) and _IDENT.match(value), f"{path} must be a BigQuery name")
         p = spec["partition"]
-        need(p.get("type") in ("DATE", "TIMESTAMP"), f"{part}.partition.type must be DATE or TIMESTAMP")
+        need(p.get("type") in ("DATE",) + TIME_TYPES, f"{part}.partition.type must be DATE, TIMESTAMP or DATETIME")
         margin = p.setdefault("margin_days", 0)
         need(type(margin) is int and 0 <= margin <= 7, f"{part}.partition.margin_days must be 0 to 7")
         mapped = spec.get("columns")
@@ -250,14 +256,22 @@ def canonical(manifest) -> dict:
         raise ManifestError(f"lookback_days must be an integer from {longest} (the longest window) to {MAX_DAYS}")
 
     src = manifest.get("source")
-    if not isinstance(src, dict) or set(src) != {"sheet", "dataset", "connector_account_id"}:
-        raise ManifestError("source must be {sheet, dataset, connector_account_id}")
+    required = {"sheet", "dataset", "connector_account_id"}
+    if not isinstance(src, dict) or not required <= set(src) <= required | {"datetime_type"}:
+        raise ManifestError("source must be {sheet, dataset, connector_account_id}, and datetime_type if needed")
     try:
         ident(src["dataset"])
     except ManifestError as e:
         raise ManifestError(f"source.dataset: {e}") from None
     source = {"sheet": _text(src["sheet"], "source.sheet", 64), "dataset": src["dataset"],
               "connector_account_id": _text(src["connector_account_id"], "source.connector_account_id")}
+    time_type = src.get("datetime_type", "TIMESTAMP")
+    if time_type not in TIME_TYPES:
+        raise ManifestError(f"source.datetime_type must be one of {', '.join(TIME_TYPES)}")
+    # One form per meaning: TIMESTAMP is the default and is never written, so a set created
+    # before this field existed keeps its fingerprint.
+    if time_type != "TIMESTAMP":
+        source["datetime_type"] = time_type
 
     types = manifest.get("conversion_types")
     if not isinstance(types, list) or len(types) > 50:
@@ -376,12 +390,29 @@ def _channel(manifest: dict, alias: str) -> str:
     return f"CASE{whens}\n      ELSE {lit(manifest['default_channel'])} END"
 
 
-def _bounds(spec: dict, alias: str, lo: str, hi) -> str:
+def _time_type(manifest: dict) -> str:
+    return manifest["source"].get("datetime_type", "TIMESTAMP")
+
+
+def _as_timestamp(col: str, time_type: str) -> str:
+    """The column as a TIMESTAMP. A DATETIME of the tag is a UTC wall clock."""
+    return col if time_type == "TIMESTAMP" else f"TIMESTAMP({col})"
+
+
+def _time_bounds(col: str, time_type: str, lo: str, hi) -> str:
+    """Days [lo, hi] on a time column, the column left bare so partitions are pruned."""
+    out = f"{col} >= {time_type}({lo})"
+    return out + (f" AND {col} < {time_type}(DATE_ADD({hi}, INTERVAL 1 DAY))" if hi else "")
+
+
+def _bounds(spec: dict, alias: str, lo: str, hi, time_type: str) -> str:
     """Filter on the partition column for days [lo, hi]; `hi` None = no upper bound."""
-    col, margin = f"{alias}.{spec['partition']['column']}", spec["partition"]["margin_days"]
-    if spec["partition"]["type"] == "TIMESTAMP":
-        out = f"{col} >= TIMESTAMP({lo})"
-        return out + (f" AND {col} < TIMESTAMP(DATE_ADD({hi}, INTERVAL 1 DAY))" if hi else "")
+    part = spec["partition"]
+    col, margin = f"{alias}.{part['column']}", part["margin_days"]
+    # Partitioned on the `datetime` column itself: its type is the source's, not the sheet's.
+    ptype = time_type if part["column"] == spec["columns"]["datetime"] else part["type"]
+    if ptype in TIME_TYPES:
+        return _time_bounds(col, ptype, lo, hi)
     out = f"{col} >= DATE_SUB({lo}, INTERVAL {margin} DAY)"
     return out + (f" AND {col} <= DATE_ADD({hi}, INTERVAL {margin} DAY)" if hi else "")
 
@@ -404,10 +435,10 @@ def conversions_query(manifest: dict, sheet: dict, lo: str, hi=None, known: str 
     spec = sheet["conversions"]
     cols = spec["columns"]
     table = table or f"{ident(manifest['source']['dataset'])}.{spec['table']}"
-    at = f"h.{cols['datetime']}"
-    where = [_bounds(spec, "h", lo, hi), f"{at} >= TIMESTAMP({lo})"]
-    if hi:
-        where.append(f"{at} < TIMESTAMP(DATE_ADD({hi}, INTERVAL 1 DAY))")
+    time_type = _time_type(manifest)
+    at = _as_timestamp(f"h.{cols['datetime']}", time_type)
+    where = [_bounds(spec, "h", lo, hi, time_type)]
+    where += _time_bounds(f"h.{cols['datetime']}", time_type, lo, hi).split(" AND ")
     where.append(f"{_id('h', cols, 'conversion_id')} IS NOT NULL")
     ctype = f"CAST(h.{cols['type']} AS STRING)" if "type" in cols else "CAST(NULL AS STRING)"
     if manifest["conversion_types"]:
@@ -444,7 +475,8 @@ def sessions_query(manifest: dict, sheet: dict, lo: str, hi=None, table: str = "
     spec = sheet["sessions"]
     cols = spec["columns"]
     table = table or f"{ident(manifest['source']['dataset'])}.{spec['table']}"
-    fields = ",\n    ".join(
+    time_type = _time_type(manifest)
+    fields =",\n    ".join(
         (f"{_decoded(f'CAST(x.{cols[f]} AS STRING)')} AS {f}" if f in cols else f"CAST(NULL AS STRING) AS {f}")
         for f in FIELDS)
     return (
@@ -454,10 +486,10 @@ def sessions_query(manifest: dict, sheet: dict, lo: str, hi=None, table: str = "
         f"  SELECT {_id('x', cols, 'session_id')} AS session_id,\n"
         f"    {_id('x', cols, 'visitor_id')} AS visitor_id,\n"
         f"    {_id('x', cols, 'user_id')} AS user_id,\n"
-        f"    x.{cols['datetime']} AS session_at,\n"
+        f"    {_as_timestamp('x.' + cols['datetime'], time_type)} AS session_at,\n"
         f"    {fields}\n"
         f"  FROM {table} x\n"
-        f"  WHERE {_bounds(spec, 'x', lo, hi)}\n"
+        f"  WHERE {_bounds(spec, 'x', lo, hi, time_type)}\n"
         f"    AND {_id('x', cols, 'session_id')} IS NOT NULL\n"
         f"  QUALIFY ROW_NUMBER() OVER (PARTITION BY x.{cols['session_id']} ORDER BY x.{cols['datetime']}) = 1\n"
         ") b"
@@ -647,7 +679,8 @@ def _manifest_merge(manifest: dict, sheet: dict, fp: str) -> str:
 def _checks(manifest: dict, sheet: dict) -> str:
     spec = sheet["sessions"]
     sessions = f"{ident(manifest['source']['dataset'])}.{spec['table']}"
-    recent = _bounds(spec, "x", f"DATE_SUB(CURRENT_DATE(), INTERVAL {RECOMPUTE_DAYS} DAY)", None)
+    recent = _bounds(spec, "x", f"DATE_SUB(CURRENT_DATE(), INTERVAL {RECOMPUTE_DAYS} DAY)", None,
+                     _time_type(manifest))
     return "\n".join([
         _quality(manifest, "run", "(SELECT COUNT(*) FROM _attr_paths)", "v_rows", "'ok'",
                  "CONCAT(IF(v_full, 'Whole history computed since ', 'Conversions recomputed since '),"

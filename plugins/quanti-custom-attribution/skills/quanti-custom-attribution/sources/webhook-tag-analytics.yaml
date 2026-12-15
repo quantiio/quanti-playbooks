@@ -7,6 +7,9 @@ sheet_version: 1
 
 sessions:
   table: raw_sessions
+  # `datetime` is a TIMESTAMP on current tag accounts and a DATETIME on older ones (sessions
+  # and hits alike). The type really used is the manifest's `source.datetime_type`, read
+  # from the table at the source step; the one below is the default.
   partition: {column: datetime, type: TIMESTAMP}
   columns:
     session_id: session_id
