@@ -68,7 +68,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import contract as C  # noqa: E402
 
-GENERATOR_VERSION = "0.1.0"
+GENERATOR_VERSION = "0.1.1"
 RECOMPUTE_DAYS = 7        # sessions of the tag settle within 2 days; 7 covers a late source
 MAX_HISTORY_MONTHS = 12
 MAX_DAYS = 365
@@ -77,6 +77,10 @@ OPS = ("in", "starts_with", "contains")
 # Type of the source's `datetime` columns. BigQuery never compares one with the other:
 # bounds are written in the column's own type, values are read as TIMESTAMP (UTC).
 TIME_TYPES = ("TIMESTAMP", "DATETIME")
+# What a page sends for an identifier it does not have: JavaScript's absent values, as text.
+# Kept as an identifier, it is shared by every visitor who has none, and links the
+# sessions of strangers to each conversion that carries it.
+PLACEHOLDER_IDS = ("undefined", "null")
 
 _IDENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _NAME = re.compile(r"^[a-z][a-z0-9_]{0,29}$")
@@ -364,10 +368,13 @@ def _decoded(expr: str) -> str:
 
 
 def _id(alias: str, cols: dict, role: str) -> str:
-    """An identifier column as a trimmed text, NULL when empty or when the source has none."""
+    """An identifier column as a trimmed text, NULL when empty, when it is a placeholder,
+    or when the source has none."""
     if role not in cols:
         return "CAST(NULL AS STRING)"
-    return f"NULLIF(TRIM(CAST({alias}.{cols[role]} AS STRING)), '')"
+    x = f"TRIM(CAST({alias}.{cols[role]} AS STRING))"
+    absent = ", ".join(lit(v) for v in ("",) + PLACEHOLDER_IDS)
+    return f"IF(LOWER({x}) IN ({absent}), NULL, {x})"
 
 
 def _condition(c: dict, alias: str) -> str:
@@ -621,7 +628,8 @@ def rules_rows(manifest: dict, sheet: dict) -> list:
          "One conversion per conversion identifier: the first event counts, repeats are ignored"),
         ("identity", 1, "visitor_or_user", ["visitor_id", "user_id"],
          "A session belongs to a conversion's path when it has the same visitor identifier or the same "
-         "logged-in user identifier, whatever the visitor's consent"),
+         "logged-in user identifier, whatever the visitor's consent. An identifier that is empty, "
+         f"or reads {' or '.join(PLACEHOLDER_IDS)}, counts as missing"),
     ]
     for i, mo in enumerate(m["models"], 1):
         rows.append(("model", i, C.model_key(mo), mo, f"{C.model_key(mo)}: {C.model_doc(mo)}"))

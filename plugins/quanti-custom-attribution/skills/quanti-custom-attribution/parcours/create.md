@@ -178,6 +178,10 @@ Say what to expect, and check it yourself:
   stop and report it to Quanti support.
 - `post_click` has the same conversions or fewer, and more `sessions` than conversions.
 - `assisted` counts the conversions that had at least one earlier session in the window.
+- `post_click` `sessions` divided by its `conversions` is the average length of a path: a
+  few sessions. Hundreds or more: one identifier is shared by many visitors (a test
+  account, a placeholder the site sends in place of a user identifier). Do not create
+  the set: find the value with the user, and point them to Quanti support.
 - `conversions` should be close to the orders of the period in the user's back office,
   for the types kept. A large gap, or many conversions without session: look for the
   cause with the user (conversions sent from a server, a tag missing on some pages)
