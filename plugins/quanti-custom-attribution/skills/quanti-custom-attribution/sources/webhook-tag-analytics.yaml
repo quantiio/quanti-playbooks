@@ -44,4 +44,5 @@ pitfalls:
   - "source and medium are computed by Quanti from the first hit: utm_source, else a Google click identifier (google / cpc), else a search engine (organic), else the referrer (referral), else (direct) / (none)."
   - "A missing utm_campaign, utm_content, utm_term reads (not set). UTM values are stored as they are in the URL; the generator decodes them."
   - "visitor_id is one browser. user_id is the last non-empty value of the session. Both are present whatever the visitor's consent."
+  - "A site that sends a user identifier it does not have stores the text undefined (or null) as user_id. The generator reads these, and empty values, as no identifier."
   - "Dates and times are UTC."

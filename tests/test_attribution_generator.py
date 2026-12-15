@@ -155,6 +155,21 @@ class Logic(unittest.TestCase):
         self.assertIn("STRUCT('first_click' AS model, CAST(30 AS INT64) AS window_days, TRUE AS is_additive", sql)
         self.assertIn("STRUCT('last_click' AS model, CAST(NULL AS INT64) AS window_days, TRUE AS is_additive", sql)
 
+    def test_a_placeholder_is_not_an_identifier(self):
+        # A site that sends a user identifier it does not have stores the text "undefined":
+        # kept, it links the sessions of every such visitor to each of their conversions.
+        absent = "IN ('', 'undefined', 'null'), NULL, "
+        sql = procedure()
+        for col in ("h.conversion_id", "h.visitor_id", "h.user_id", "x.session_id", "x.visitor_id", "x.user_id"):
+            self.assertIn(f"IF(LOWER(TRIM(CAST({col} AS STRING))) {absent}TRIM(CAST({col} AS STRING)))", sql)
+        # A conversion or a session without identifier is left out, placeholder included.
+        self.assertIn(f"AND IF(LOWER(TRIM(CAST(h.conversion_id AS STRING))) {absent}"
+                      "TRIM(CAST(h.conversion_id AS STRING))) IS NOT NULL", sql)
+        self.assertIn(f"AND IF(LOWER(TRIM(CAST(x.session_id AS STRING))) {absent}"
+                      "TRIM(CAST(x.session_id AS STRING))) IS NOT NULL", sql)
+        self.assertNotIn("NULLIF(TRIM(", sql)
+        self.assertIn("or reads undefined or null, counts as missing", sql)
+
     def test_no_consent_filter(self):
         self.assertNotIn("consent", procedure().replace("whatever the visitor\\'s consent", ""))
 
