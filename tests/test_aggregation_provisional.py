@@ -72,7 +72,8 @@ class StoredWithTheTables(unittest.TestCase):
 
     def test_sheet_is_written_whole_and_shipped_sheets_are_not(self):
         rows = procedure().split("CREATE OR REPLACE TABLE quanti_agg.llm_agg_manifest AS")[1].split("]);")[0]
-        self.assertIn("('googleads', 'prod_google_ads', 'google-ads-1', 1, 'draft'", rows)
+        version = SHIPPED["googleads"]["sheet_version"]
+        self.assertIn(f"('googleads', 'prod_google_ads', 'google-ads-1', {version}, 'draft'", rows)
         self.assertRegex(rows, r"\('googleads'[^\n]*, NULL\)")
         # stored as given in the manifest, keys sorted: the defaults are not added
         self.assertRegex(rows, r"\('tiktok'[^\n]*'provisional'[^\n]*, '\{\"conversions\"")

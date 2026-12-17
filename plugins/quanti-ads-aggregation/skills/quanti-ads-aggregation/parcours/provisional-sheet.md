@@ -50,7 +50,7 @@ Pick:
     ]
   },
   "currency": {"column": "<column or lookup alias>"},
-  "stats": {"table": "<report>", "grain": ["<date column>", "<finest id>"],
+  "stats": {"table": "<report>", "grain": ["<the unique_key of the report, whole>"],
             "metrics": {"spend": {"column": "<column>", "divide_by": 1000000},
                         "clicks": {"column": "<column>"}, "impressions": {"column": "<column>"}}},
   "campaign_stats": {"table": "<campaign report>", "grain": ["<date column>", "<campaign id>"]},
@@ -79,8 +79,12 @@ Rules, each one learned on real data:
   hierarchy uses.
 - **Units.** A column in micros (`*_micros`, `*_micro_dollar`) gets `divide_by: 1000000`,
   for spend and for conversion values.
-- **Grain.** Date + finest ID, plus every column the report is split by (device,
-  network, category…). The preview tells you if one is missing (`grain_collisions`).
+- **Grain.** The `unique_key` that `get_table_schema` gives for the report, whole, never a
+  subset. Without one: date + **every ID of the hierarchy the row carries** (account,
+  campaign, ad group, ad), plus every column the report is split by (device, network,
+  category…). Never the finest ID alone: on some platforms one ad ID sits in several
+  campaigns (a Google Ads experiment copies its ads, same ID), and deduplicating on it
+  drops one of the rows. The preview tells you if a column is missing (`grain_collisions`).
 - **Conversions.** `shape: columns`: each conversion column you declare becomes an action.
   Declare the purchase-like columns, one per attribution window if there are several.
   `purchase_default` stays `[]`: the user picks at step 4 of create.md. A platform without

@@ -201,6 +201,35 @@ class Idempotence(unittest.TestCase):
         self.assertNotIn("FROM _stats WHERE level = 'ad') w", self.sql)
 
 
+class GoogleGrain(unittest.TestCase):
+    """QV2-5571: a Google Ads experiment copies the ads of a campaign into another one, same
+    ad_id, new ad_group_id. A grain without campaign and ad group dropped one of the rows
+    (197 ad_stats rows in one month on a client project). The grain is the prebuild key."""
+
+    def setUp(self):
+        self.sql = procedure()
+
+    def test_ad_stats_grain_is_the_prebuild_key(self):
+        self.assertEqual(SHEETS["googleads"]["stats"]["grain"],
+                         ["date", "customer_id", "campaign_id", "ad_group_id", "ad_id", "device", "ad_network_type"])
+        self.assertIn("PARTITION BY date, customer_id, campaign_id, ad_group_id, ad_id, device, ad_network_type "
+                      "ORDER BY _quanti_loaded_at DESC", self.sql)
+
+    def test_ad_conv_grain_is_the_prebuild_key(self):
+        self.assertEqual(SHEETS["googleads"]["conversions"]["grain"],
+                         ["date", "customer_id", "campaign_id", "ad_group_id", "ad_id", "conversion_action"])
+        self.assertIn("PARTITION BY date, customer_id, campaign_id, ad_group_id, ad_id, conversion_action "
+                      "ORDER BY _quanti_loaded_at DESC", self.sql)
+
+    def test_no_ad_grain_without_campaign(self):
+        self.assertNotRegex(self.sql, r"PARTITION BY date, ad_id\b")
+
+    def test_preview_collision_check_uses_the_same_grain(self):
+        sql = gen.preview(MANIFEST, SHEETS, "2026-11-01", "2026-11-30")
+        self.assertIn("STRUCT(date, customer_id, campaign_id, ad_group_id, ad_id, device, ad_network_type,"
+                      " _quanti_loaded_at)", sql)
+
+
 class Rules(unittest.TestCase):
     def test_user_text_is_escaped(self):
         self.assertIn("'L\\'Atelier'", procedure())

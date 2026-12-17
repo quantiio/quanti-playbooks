@@ -36,12 +36,13 @@ Apply only what the user asks, with the steps of [create.md](create.md):
 |---|---|---|
 | Add a connector account | create.md step 3 for that account; `added_on` = today. A platform with no sheet yet: [provisional-sheet.md](provisional-sheet.md) | Its whole history is read once, then the 30-day window |
 | Correct a provisional sheet | Change `sheets.<sku>` only where the user or the preview says, then [provisional-sheet.md](provisional-sheet.md) step 4 | Only the recompute window is rewritten: see below |
+| Apply a corrected shipped sheet (the plugin was updated) | Nothing to change in the manifest: the generator reads the shipped sheet of this version. `sheet_version` in `llm_agg_manifest` lower than the one in `connectors/<sku>.yaml` = tables built on the old sheet | Only the recompute window is rewritten: see below |
 | Purchase rule | create.md step 4. Ask **from when** it applies: with no `valid_from`, it rewrites every past purchase | `is_purchase` is recomputed on the whole history |
 | Brand and country | create.md step 5. An account that changes brand: close the old rule (`valid_to`) and open a new one the day after; never edit the old one | The report is rebuilt with the rules of each date |
 
 Never change a value the user did not ask about.
 
-**A corrected sheet rewrites only the recompute window** (30 days, 90 for conversions):
+**A corrected sheet, provisional or shipped, rewrites only the recompute window** (30 days, 90 for conversions):
 older days keep what the old sheet wrote. When the correction changes what rows are
 (levels, IDs, lookups, grain, residual turned on, a unit), the history of that platform
 must be read again. Say so, and give the user these statements to run in the BigQuery
