@@ -104,5 +104,6 @@ evidence:
     result: 0 mismatch
   - check: grain without campaign and ad group (sheet version 1)
     result: >
-      on a client project running two experiments, one month: 197 ad_stats and 126 ad_conv
-      rows dropped, 8 ad_id in two campaigns, about 11 % of the account's spend at risk
+      on a client project running two experiments, one month: 197 of 1,289 ad_stats rows
+      and 127 of 1,643 ad_conv rows dropped, 12 % of the ad-level spend; with the prebuild
+      key, 0 dropped and spend equal to SUM(cost_micros)
