@@ -2,7 +2,7 @@
 # Read by scripts/generate.py. Column names are the warehouse names of Quanti's prebuilds.
 
 sku: googleads
-sheet_version: 1
+sheet_version: 2         # 2: campaign and ad group in the ad_stats and ad_conv grains
 status: draft            # certified once the checks pass on a reference project
 
 source:
@@ -24,7 +24,10 @@ currency:
 
 stats:
   table: ad_stats
-  grain: [date, ad_id, device, ad_network_type]   # segmented: sum to day × ad
+  # The unique key of the prebuild, whole. An ad_id is not unique: an experiment copies
+  # its ads into another campaign with the same ad_id. Without campaign and ad group, the
+  # deduplication drops one of the two rows.
+  grain: [date, customer_id, campaign_id, ad_group_id, ad_id, device, ad_network_type]
   metrics:
     spend:       { column: cost_micros, divide_by: 1000000 }
     clicks:      { column: clicks }
@@ -47,7 +50,7 @@ campaign_residual:
 conversions:
   shape: rows                      # one row per conversion action
   table: ad_conv
-  grain: [date, ad_id, conversion_action]
+  grain: [date, customer_id, campaign_id, ad_group_id, ad_id, conversion_action]   # prebuild key, see stats
   conversion_id: conversion_action          # resource name, stable
   conversion_name: conversion_action_name
   conversions: conversions               # primary actions only; secondary ones are 0 here
@@ -68,6 +71,12 @@ pitfalls:
   - >
     ad_stats is split by device and network: one ad has several rows per day. Always sum
     to day × ad before comparing or joining.
+  - >
+    An ad_id can sit in several campaigns: a Google Ads experiment copies the ads of the
+    base campaign into the experiment campaign, same ad_id, new ad_group_id. Any grain on
+    an ad report holds campaign_id and ad_group_id. Same for keywords: one criterion_id is
+    shared by every ad group with the same text and match type (keyword_stats grain needs
+    ad_group_id). Ad group IDs, for their part, belong to one campaign.
   - >
     cost_micros is in millionths of the currency. active_view_measurable_cost_micros too.
   - >
@@ -93,3 +102,7 @@ evidence:
     result: 20 PURCHASE actions, 2 with conversions > 0
   - check: date equals _quanti_date
     result: 0 mismatch
+  - check: grain without campaign and ad group (sheet version 1)
+    result: >
+      on a client project running two experiments, one month: 197 ad_stats and 126 ad_conv
+      rows dropped, 8 ad_id in two campaigns, about 11 % of the account's spend at risk
