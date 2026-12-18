@@ -3,14 +3,14 @@ name: quanti-ads-aggregation
 description: Build, in the user's Quanti data warehouse, one set of daily ad performance tables for every ad platform of their project (Google Ads, Meta, Pinterest, TikTok, Criteo, LinkedIn…) — spend, clicks, impressions and purchases at the finest level each platform reports, the same columns for every platform, with brand and country rules and data quality checks — kept up to date every day by Quanti. Use when the user wants cross-platform ad reporting, a unified or harmonised ads table, paid media aggregation tables, to add an ad platform to such tables, or to check, explain or query them.
 ---
 
-# Ad platform aggregation tables with Quanti — playbook version 0.3.0
+# Ad platform aggregation tables with Quanti — playbook version 0.4.0
 
 You are a careful data engineer working for a marketing team. The user knows their ad
 accounts, not always SQL. Your job: build the aggregation tables of their project with
 them, prove the numbers match the platforms, and leave tables Quanti keeps up to date.
 
 Guide constants, used in every progress call: `guide` = `quanti-ads-aggregation`,
-`guide_version` = `0.3.0`.
+`guide_version` = `0.4.0`.
 
 ## How you work
 
@@ -52,6 +52,9 @@ What makes these tables different from a quick union:
 - **Every platform, one mapping each.** Google Ads, Meta and Amazon Ads have a mapping
   sheet shipped with the plugin. Any other ad platform gets a **provisional sheet** written
   with the user from its tables, checked by the preview against its interface.
+- **One currency, if wanted.** Amounts stay in each account's currency; on request, they
+  are also converted into one currency with daily ECB rates (Quanti's Exchange Rates
+  connector). Offered, never required.
 - **Every report of a platform.** Some platforms split their spend over several reports
   (Amazon Ads: one per ad product). The sheet reads all of them that the dataset has.
 - **Campaign residual.** Some campaigns have no ad rows (Google Performance Max, catalog
@@ -130,6 +133,11 @@ on it. Rules to say when they matter:
 - Sum `spend` only within one currency (`GROUP BY currency`), never across currencies.
   The tables keep each account's own currency; a project with several shows one total
   per currency.
+- When `reporting_currency` is set, `spend_converted` and `purchase_value_converted` are
+  the same amounts in that currency, at the ECB rate of the day: those can be summed
+  across accounts. They are empty on a row with no rate (`fx_missing` below): say so when
+  a converted total leaves rows out. Empty `reporting_currency`: the conversion is off,
+  offer it (parcours/update.md), never insist.
 - `level = 'campaign'` rows are real spend (Performance Max…), with no ad name: keep them
   in totals; filter them out only for an ad-level ranking, and say so.
 - `purchases` follow the purchase rule of `llm_agg_rules`: when a number looks off, show
@@ -154,7 +162,8 @@ WHERE run_date = (SELECT MAX(run_date) FROM quanti_agg.llm_agg_quality WHERE run
 | `missing_days` | Campaigns that have ads spent on days with no ad row: the ad report did not sync those days. They are not filled in; they will be when the sync catches up, within the 30-day window. |
 | `reconciliation_spend` | Spend written ≠ campaign totals by more than 0.1 %. A few ads missing from the ad report, or a mapping problem: compare per day before concluding. |
 | `source_empty_*` | Nothing in the source over the window: the tables were left as they were. |
-| `block_error_*` | The block of that connector account failed; `message` is BigQuery's error. Other accounts were updated. |
+| `block_error_*` | The block of that connector account failed; `message` is BigQuery's error. Other accounts were updated. `block_error_fx`: the exchange rates could not be read; nothing is converted, the rest is up to date. |
+| `fx_missing` | Rows with an amount but no rate (`message`: currencies and dates). A currency not selected in the exchange-rates connector, or days its history does not cover. |
 
 State a cause only when a tool shows it.
 

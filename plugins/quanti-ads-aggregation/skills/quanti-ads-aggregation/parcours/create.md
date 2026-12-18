@@ -105,6 +105,27 @@ history table a lookup reads them from) and ask, for each one, its brand and cou
 brand. The generator refuses two rules overlapping on the same account and dates.
 An account without a rule has an empty brand and country: say so, it is not an error.
 
+**Currencies (optional, proposed, never required).** Ask whether the accounts use more
+than one currency. If not, skip. If they do, say: the tables keep each account's own
+currency, and totals are given per currency. Then offer, once, a converted amount in one
+currency, with the daily ECB rates of Quanti's *Exchange Rates* connector. It is a paid
+connector the user installs in Quanti: say so before they decide. A no is a fine answer:
+go on.
+
+On a yes:
+
+1. Ask the reporting currency (EUR, USD…).
+2. Look for the connector already installed: a dataset holding `exchange_rates_daily`
+   (`get_schema_context` with `exchange-rates`; the dataset may be a shared view, such as
+   `insights_exchange_rates`). `get_table_schema` on it: `base_currency` must include the
+   reporting currency, and every currency of the accounts must be there.
+3. Not installed: only if the user chooses to, they add the connector in Quanti, with the
+   reporting currency as base currency and every currency of the accounts. Status
+   `blocked` until its dataset appears, or they go on without conversion: it can be
+   turned on later (update.md).
+4. Record `currency_conversion`: `dataset`, `connector_account_id` (when it is the
+   project's own connector), `to` (the reporting currency), `added_on` (today).
+
 ## 6. Preview — `preview`
 
 Complete `manifest.json` (format at the top of `scripts/generate.py`) and show it to the
@@ -134,6 +155,8 @@ and accounts. Say what to expect:
   missing from the tables. The sheet needs the campaign residual.
 - `purchases` equals the platform's count for the chosen action(s), in the account's
   attribution setting.
+- With a conversion, `currencies_without_rate` must be empty: a currency listed there is
+  not selected in the exchange-rates connector, or its history is too short.
 
 A gap you cannot explain: stop and look for it with the user before going further. Get an
 explicit yes.
@@ -189,7 +212,8 @@ WHERE date BETWEEN '<first day>' AND '<last day>'
 GROUP BY 1, 2 ORDER BY 1, 2
 ```
 
-It must match the preview of step 6, per platform. A gap: compare per account, then per
+It must match the preview of step 6, per platform. With a conversion, add
+`ROUND(SUM(spend_converted), 2)` and check that `fx_missing` is `ok`. A gap: compare per account, then per
 day, before concluding. Then explain the checks of step 8 in plain words (SKILL.md), and
 say which ones you expect to stay `missing` for a while (a known sync gap).
 
@@ -198,7 +222,8 @@ say which ones you expect to stay `missing` for a while (a known sync gap).
 Tell the user:
 
 - **What to query**: `quanti_agg.llm_agg_ads_report`, one row per day and ad, the same
-  columns for every platform. Offer to save a first analysis with `save_use_case`.
+  columns for every platform. Amounts in the account's currency; with a conversion, also
+  in the reporting currency (`spend_converted`). Offer to save a first analysis with `save_use_case`.
 - **When it updates**: every day, 1 hour after the project's last connector. The last
   30 days are recomputed (90 for conversions), so late platform corrections land.
 - **What to watch**: `llm_agg_quality`. They can ask you "are my ad tables OK?" in any

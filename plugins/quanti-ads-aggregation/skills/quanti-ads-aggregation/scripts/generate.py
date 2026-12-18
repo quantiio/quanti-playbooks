@@ -38,6 +38,10 @@ manifest.json:
            "country": "FR", "valid_from": "1970-01-01", "valid_to": null,
            "label": "Account 1234567890 is Brand France"}
         ]
+      },
+      "currency_conversion": {   # optional: amounts also in one currency (exchange-rates)
+        "dataset": "exchange_rates", "connector_account_id": "exchange-rates",
+        "to": "EUR", "added_on": "2026-12-18"
       }
     }
 """
@@ -51,10 +55,14 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import contract as C  # noqa: E402
 
-GENERATOR_VERSION = "0.3.0"  # 0.3.0: provisional sheets, optional levels, lookups, conversion columns
+GENERATOR_VERSION = "0.4.0"  # 0.4.0: unions of reports, optional currency conversion
 LEVELS = ["account", "campaign", "adgroup", "ad"]
 OPEN_START = "1970-01-01"
 OPEN_END = "9999-12-31"
+FX_SKU = "exchange-rates"              # Quanti connector of the ECB daily rates
+FX_TABLE = "exchange_rates_daily"
+FX_MAX_GAP_DAYS = 7                    # weekends and TARGET holidays have no rate: last one, 7 days at most
+_CURRENCY = re.compile(r"^[A-Z]{3}$")
 T = {name: f"{C.DATASET}.{name}" for name in C.TABLES}
 
 _IDENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -146,10 +154,26 @@ def validate(manifest: dict, sheets: dict) -> list:
             raise ManifestError(f"dataset {s['dataset']} listed twice")
         seen.add(s["dataset"])
         _check_tables(s, sheets[s["connector"]])
+    _check_conversion(manifest.get("currency_conversion"), seen)
     rules = manifest.get("rules") or {}
     _check_no_overlap(rules.get("brand_country") or [])
     _check_purchase_rules(rules.get("purchase") or [], sheets)
     return sorted(sources, key=lambda s: (s["connector"], s["dataset"]))
+
+
+def _check_conversion(conv, datasets: set) -> None:
+    """Optional: amounts also converted to one currency with the exchange-rates connector.
+    Proposed to the user, never required: without it, totals are per currency."""
+    if conv is None:
+        return
+    if not isinstance(conv, dict):
+        raise ManifestError("currency_conversion must be {dataset, to}")
+    ident(conv.get("dataset"))
+    if conv["dataset"] in datasets:
+        raise ManifestError(f"currency_conversion.dataset {conv['dataset']} is an ad source, not the exchange-rates one")
+    if not isinstance(conv.get("to"), str) or not _CURRENCY.match(conv["to"]):
+        raise ManifestError("currency_conversion.to must be an ISO 4217 code (EUR, USD...): "
+                            "the base currency of the exchange-rates connector")
 
 
 def _check_purchase_rules(rules: list, sheets: dict) -> None:
@@ -446,8 +470,15 @@ def canonical(manifest: dict) -> dict:
                       key=lambda r: key(r, ("connector", "match_kind", "match_value", "valid_from")))
     brand = sorted((dated(r) for r in rules.get("brand_country") or []),
                    key=lambda r: key(r, ("connector", "account_id", "valid_from")))
-    return {"sources": sources, "sheets": _canonical_sheets(manifest.get("sheets")),
-            "rules": {"purchase": purchase, "brand_country": brand}}
+    out = {"sources": sources, "sheets": _canonical_sheets(manifest.get("sheets")),
+           "rules": {"purchase": purchase, "brand_country": brand}}
+    conv = manifest.get("currency_conversion")
+    if isinstance(conv, dict):  # read back from the warehouse, an absent conversion is NULL
+        out["currency_conversion"] = {k: v for k, v in dict(conv, added_on=conv.get("added_on") or OPEN_START).items()
+                                      if v is not None}
+    elif conv is not None:
+        out["currency_conversion"] = conv  # refused by validate
+    return out
 
 
 def _canonical_sheets(raw) -> dict:
@@ -477,16 +508,20 @@ def rebuild_query(with_sheets: bool = True) -> str:
     cell. Default purchase rules (origin 'sheet') are left out: the sheets give them back.
     Tables built by 0.2.0 have no `sheet` column: read them with with_sheets=False."""
     r, m = T["llm_agg_rules"], T["llm_agg_manifest"]
+    fx = lit(FX_SKU)
     sheets = (f"""  ARRAY(
     SELECT AS STRUCT connector, ANY_VALUE(sheet) AS sheet
-    FROM {m} WHERE sheet IS NOT NULL GROUP BY connector ORDER BY connector
+    FROM {m} WHERE sheet IS NOT NULL AND connector != {fx} GROUP BY connector ORDER BY connector
   ) AS sheets,
+  (SELECT AS STRUCT source_dataset AS dataset, connector_account_id, CAST(added_on AS STRING) AS added_on,
+     JSON_VALUE(sheet, '$.to') AS `to`
+   FROM {m} WHERE connector = {fx} LIMIT 1) AS currency_conversion,
 """ if with_sheets else "")
     return f"""SELECT TO_JSON_STRING(STRUCT(
   ARRAY(
     SELECT AS STRUCT connector, source_dataset AS dataset, connector_account_id,
       CAST(added_on AS STRING) AS added_on, tables
-    FROM {m} ORDER BY connector, source_dataset
+    FROM {m} WHERE connector != {fx} ORDER BY connector, source_dataset
   ) AS sources,
 {sheets}  STRUCT(
     ARRAY(
@@ -1188,9 +1223,10 @@ def _ddl(name: str) -> str:
     return f"  CREATE TABLE IF NOT EXISTS {T[name]} (\n    {cols}\n  ){opts};"
 
 
-def _manifest_rows(sources: list, sheets: dict, provisional: dict) -> str:
+def _manifest_rows(sources: list, sheets: dict, provisional: dict, conv) -> str:
     """One row per source. A provisional sheet is written whole, as given in the manifest:
-    rebuild_query reads it back, so the tables in place can always be regenerated."""
+    rebuild_query reads it back, so the tables in place can always be regenerated. The
+    exchange-rates account, when amounts are converted, is one more row."""
     rows = []
     for s in sources:
         sh = sheets[s["connector"]]
@@ -1201,10 +1237,15 @@ def _manifest_rows(sources: list, sheets: dict, provisional: dict) -> str:
                                      dlit(s.get("added_on"), OPEN_START),
                                      "[" + ", ".join(lit(t) for t in s.get("tables") or []) + "]",
                                      lit(sheet_json(raw)) if raw is not None else "NULL"]) + ")")
+    if conv:
+        rows.append("(" + ", ".join([lit(FX_SKU), lit(conv["dataset"]), lit(conv.get("connector_account_id")),
+                                     "0", lit("conversion"), lit(GENERATOR_VERSION),
+                                     dlit(conv.get("added_on"), OPEN_START), f"[{lit(FX_TABLE)}]",
+                                     lit(sheet_json({"to": conv["to"]}))]) + ")")
     return _unnest("llm_agg_manifest", rows)
 
 
-def finalize(rules: list, connectors: list) -> str:
+def finalize(rules: list, connectors: list, conv=None) -> str:
     cases = "\n".join(f"        WHEN {lit(c)} THEN {purchase_expr(rules, c, 'c')}" for c in connectors)
     return f"""
   -- purchase rule, applied to the whole conversions table (it may have changed)
@@ -1229,16 +1270,85 @@ def finalize(rules: list, connectors: list) -> str:
   ON t.entity_key = s.entity_key
   WHEN MATCHED AND (t.brand IS DISTINCT FROM s.brand OR t.country IS DISTINCT FROM s.country)
     THEN UPDATE SET brand = s.brand, country = s.country;
-{report()}"""
+{report(conv)}"""
 
 
-def report() -> str:
+def fx_rates(conv: dict, keys: str) -> str:
+    """(date, currency, factor) for each (date, currency) of `keys`: amount × factor is the
+    amount in conv['to']. The ECB publishes no rate on weekends and TARGET holidays: the
+    last rate before, FX_MAX_GAP_DAYS at most; older than that, no factor (never 1)."""
+    to = lit(conv["to"])
+    return (f"SELECT k.date, k.currency, IF(k.currency = {to}, 1.0, r.inverse_rate) AS factor\n"
+            f"  FROM ({keys}) k\n"
+            f"  LEFT JOIN (SELECT date, quote_currency, inverse_rate FROM {ident(conv['dataset'])}.{FX_TABLE}\n"
+            f"    WHERE date >= DATE '{OPEN_START}' AND base_currency = {to}) r\n"
+            f"    ON r.quote_currency = k.currency\n"
+            f"    AND r.date BETWEEN DATE_SUB(k.date, INTERVAL {FX_MAX_GAP_DAYS} DAY) AND k.date\n"
+            f"  QUALIFY ROW_NUMBER() OVER (PARTITION BY k.date, k.currency ORDER BY r.date DESC) = 1")
+
+
+def fx_block(conv) -> str:
+    """The rate of every day and currency of the tables, in a temporary table. Isolated: a
+    missing or broken exchange-rates table leaves the amounts unconverted, never the report
+    unbuilt."""
+    if not conv:
+        return ""
+    since = (f"(SELECT MIN(date) FROM (SELECT date FROM {T['llm_agg_ads_stats']} WHERE date >= DATE '{OPEN_START}'\n"
+             f"      UNION ALL SELECT date FROM {T['llm_agg_ads_conversions']} WHERE date >= DATE '{OPEN_START}'))")
+    keys = (f"SELECT day AS date, c.currency FROM UNNEST(GENERATE_DATE_ARRAY({since}, CURRENT_DATE())) day\n"
+            f"    CROSS JOIN (SELECT DISTINCT currency FROM {T['llm_agg_ads_dim']} WHERE currency IS NOT NULL) c")
+    empty = ("SELECT CAST(NULL AS DATE) AS date, CAST(NULL AS STRING) AS currency, CAST(NULL AS FLOAT64) AS factor\n"
+             "    FROM UNNEST([1]) WHERE FALSE")
+    error = _quality(FX_SKU, conv["dataset"], "block_error_fx", "NULL", "NULL", "'inconsistent'",
+                     "@@error.message").replace("\n", "\n    ")
+    return f"""
+  -- exchange rates ({conv['to']}), optional: a failure leaves amounts unconverted
+  BEGIN
+    CREATE OR REPLACE TEMP TABLE _fx AS
+    {fx_rates(conv, keys).replace(chr(10), chr(10) + "  ")};
+  EXCEPTION WHEN ERROR THEN
+    CREATE OR REPLACE TEMP TABLE _fx AS
+    {empty};
+    {error}
+  END;
+"""
+
+
+def _converted(conv) -> tuple:
+    """(the converted columns, the join)."""
+    if not conv:
+        return ("CAST(NULL AS STRING) AS reporting_currency, CAST(NULL AS NUMERIC) AS spend_converted,\n"
+                "    CAST(NULL AS FLOAT64) AS purchase_value_converted", "")
+    return (f"{lit(conv['to'])} AS reporting_currency, CAST(o.spend * x.factor AS NUMERIC) AS spend_converted,\n"
+            "    o.purchase_value * x.factor AS purchase_value_converted",
+            "\n  LEFT JOIN _fx x ON x.date = o.date AND x.currency = o.currency")
+
+
+def fx_check(conv) -> str:
+    """Amounts left unconverted: a currency not selected in the exchange-rates connector,
+    or days its history does not cover."""
+    if not conv:
+        return ""
+    miss = (f"FROM {T['llm_agg_ads_report']} WHERE date >= DATE '{OPEN_START}'\n"
+            "    AND spend_converted IS NULL AND (spend != 0 OR purchase_value != 0)")
+    return "\n  " + _quality(
+        FX_SKU, conv["dataset"], "fx_missing", f"(SELECT COUNT(*) {miss})", "0",
+        f"IF((SELECT COUNT(*) {miss}) = 0, 'ok', 'missing')",
+        f"(SELECT IF(COUNT(*) = 0, 'Every amount converted to ' || {lit(conv['to'])},\n"
+        "    CONCAT(CAST(COUNT(*) AS STRING), ' rows without a rate, currencies ',\n"
+        "      STRING_AGG(DISTINCT IFNULL(currency, '?'), ', '), ', from ', CAST(MIN(date) AS STRING),\n"
+        "      ' to ', CAST(MAX(date) AS STRING))) "
+        f"{miss})").replace("\n", "\n  ")
+
+
+def report(conv=None) -> str:
     # Joined on (date, entity_key) only: the IDs are NULL on campaign rows, and NULL never
     # equals NULL, so joining on them would split a campaign row in two.
     attrs = ["connector", "level"] + IDS
     any_attrs = ", ".join(f"ANY_VALUE({a}) AS {a}" for a in attrs)
     coalesced = ", ".join(f"COALESCE(s.{a}, c.{a}) AS {a}" for a in attrs)
-    return f"""
+    converted, join = _converted(conv)
+    return f"""{fx_block(conv)}
   CREATE OR REPLACE TABLE {T['llm_agg_ads_report']}
   PARTITION BY date CLUSTER BY connector AS
   WITH s AS (
@@ -1256,7 +1366,8 @@ def report() -> str:
     SELECT date, entity_key, {coalesced}, s.currency, s.spend, s.clicks, s.impressions,
       c.purchases, c.purchase_value
     FROM s FULL JOIN c USING (date, entity_key)
-  )
+  ),
+  o AS (
   SELECT f.date, f.connector, f.level, f.account_id, d.account_name, f.campaign_id, d.campaign_name,
     f.adgroup_id, d.adgroup_name, f.ad_id, d.ad_name, r.brand, r.country,
     COALESCE(f.currency, d.currency) AS currency,
@@ -1265,7 +1376,11 @@ def report() -> str:
   FROM f
   LEFT JOIN {T['llm_agg_ads_dim']} d ON d.entity_key = f.entity_key
   LEFT JOIN {T['llm_agg_rules']} r ON r.rule_type = 'brand_country' AND r.connector = f.connector
-    AND r.account_id = f.account_id AND f.date BETWEEN r.valid_from AND r.valid_to;"""
+    AND r.account_id = f.account_id AND f.date BETWEEN r.valid_from AND r.valid_to
+  )
+  SELECT o.*,
+    {converted}
+  FROM o{join};{fx_check(conv)}"""
 
 
 def _prepare(manifest: dict, shipped: dict) -> tuple:
@@ -1290,13 +1405,13 @@ def procedure(manifest: dict, shipped: dict) -> str:
     parts += [_ddl(n) for n in C.INCREMENTAL]
     parts.append(f"  CREATE OR REPLACE TABLE {T['llm_agg_rules']} AS\n  {rules_rows(rules, brand)};")
     parts.append(f"  CREATE OR REPLACE TABLE {T['llm_agg_manifest']} AS\n"
-                 f"  {_manifest_rows(sources, sheets, manifest['sheets'])};")
+                 f"  {_manifest_rows(sources, sheets, manifest['sheets'], manifest.get('currency_conversion'))};")
     for s in sources:
         sheet = for_source(sheets[s["connector"]], s)
         parts.append(stats_block(sheet, s))
         if sheet["conversions"]["shape"] != "none":
             parts.append(conv_block(sheet, s))
-    parts.append(finalize(rules, connectors))
+    parts.append(finalize(rules, connectors, manifest.get("currency_conversion")))
     parts.append("END")
     return "\n".join(parts) + "\n"
 # endregion
@@ -1331,9 +1446,18 @@ def _grain_checks(sheet: dict, ds: str, where: str) -> str:
             f"  FROM {_from(sheet, ds, st['table'], where)} WHERE {where})")
 
 
+def _preview_fx(conv: dict, stats: str) -> str:
+    """Currencies of the source with days the exchange-rates table gives no rate for:
+    not selected in the connector, or its history does not reach back that far."""
+    keys = f"SELECT DISTINCT date, currency FROM (\n{stats}\n) WHERE currency IS NOT NULL"
+    return ("\nCROSS JOIN (SELECT STRING_AGG(DISTINCT currency, ', ' ORDER BY currency) AS currencies_without_rate\n"
+            f"  FROM (\n  {fx_rates(conv, keys)}\n  ) WHERE factor IS NULL) fx")
+
+
 def preview(manifest: dict, shipped: dict, start: str, end: str) -> str:
     """Read-only totals per source over [start, end], computed like the procedure."""
-    _, sheets, sources, _, rules = _prepare(manifest, shipped)
+    manifest, sheets, sources, _, rules = _prepare(manifest, shipped)
+    fx_conv = manifest.get("currency_conversion")
     where = _window(start, end)
     selects = []
     for s in sources:
@@ -1349,7 +1473,8 @@ def preview(manifest: dict, shipped: dict, start: str, end: str) -> str:
             f"SELECT {lit(s['connector'])} AS connector, {lit(ds)} AS source_dataset,\n"
             "  st.spend, st.clicks, st.impressions, st.campaign_level_spend,\n"
             "  cp.spend AS campaign_spend_all_days, cp.spend_without_ads AS campaigns_without_ads_spend,\n"
-            "  cv.purchases, cv.purchase_value, q.grain_collisions, q.rows_without_campaign\n"
+            "  cv.purchases, cv.purchase_value, q.grain_collisions, q.rows_without_campaign"
+            + (", fx.currencies_without_rate" if fx_conv else "") + "\n"
             "FROM (SELECT SUM(spend) AS spend, SUM(clicks) AS clicks, SUM(impressions) AS impressions,\n"
             "    SUM(IF(level = 'campaign', spend, 0)) AS campaign_level_spend\n"
             f"  FROM (\n{stats}\n)) st\n"
@@ -1360,6 +1485,7 @@ def preview(manifest: dict, shipped: dict, start: str, end: str) -> str:
             f"    SUM(IF({is_p}, conversions_value, 0)) AS purchase_value\n"
             f"  FROM (\n{conv}\n) c) cv\n"
             f"CROSS JOIN {_grain_checks(sheet, ds, where)} q"
+            + (_preview_fx(fx_conv, stats) if fx_conv else "")
         )
     return "\nUNION ALL\n".join(selects) + "\n"
 
