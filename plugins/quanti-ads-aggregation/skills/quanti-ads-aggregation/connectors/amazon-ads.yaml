@@ -1,0 +1,122 @@
+# Mapping sheet: Amazon Ads → aggregation output contract.
+# Read by scripts/generate.py. Column names are the warehouse names of Quanti's prebuilds.
+
+sku: amazon-ads
+sheet_version: 1
+status: draft            # certified once the checks pass on a reference project
+
+source:
+  date_column: date                # day of delivery
+  partition_column: _quanti_date   # every read filters on it
+  dedup_order: _quanti_loaded_at   # keep the latest row per grain, whatever the insert_mode says
+
+# Amazon reports each ad product in its own campaign report, all in the same dataset:
+# Sponsored Products, Sponsored Brands, Sponsored Display, Sponsored TV. Reading one of them
+# misses the spend of the others. The union reads every one the dataset has (at least one),
+# under common names; source_table tells which report a row comes from.
+unions:
+  campaign_report:
+    - table: sp_campaign_report
+      columns: &sp
+        date: date
+        _quanti_ad_account: _quanti_ad_account
+        campaign_id: campaign_id
+        campaign_name: campaign_name
+        currency: campaign_budget_currency_code
+        cost: cost
+        clicks: clicks
+        impressions: impressions
+        purchases_14d_click: purchases14d      # Sponsored Products attributes clicks only
+        sales_14d_click: sales14d
+        purchases_14d_all: purchases14d
+        sales_14d_all: sales14d
+    - table: sb_campaign_report
+      columns: &views
+        date: date
+        _quanti_ad_account: _quanti_ad_account
+        campaign_id: campaign_id
+        campaign_name: campaign_name
+        currency: campaign_budget_currency_code
+        cost: cost
+        clicks: clicks
+        impressions: impressions
+        purchases_14d_click: purchases_clicks  # 14 days after a click
+        sales_14d_click: sales_clicks
+        purchases_14d_all: purchases           # 14 days after a click or a view
+        sales_14d_all: sales
+    - table: sd_campaign_report
+      columns: *views
+    - table: st_campaign_report
+      columns: *views
+
+hierarchy:
+  account:  { id: _quanti_ad_account }     # profile id and region, e.g. "1234567890:EU"
+  campaign: { id: campaign_id, name: campaign_name }
+
+currency:
+  column: currency                 # on every row; one currency per account
+
+stats:
+  table: campaign_report
+  # The unique key of the reports, plus the report: a campaign belongs to one ad product,
+  # but nothing in the data promises two products never share an id.
+  grain: [date, campaign_id, _quanti_ad_account, _quanti_date, source_table]
+  metrics:
+    spend:       { column: cost }          # account currency, not micros
+    clicks:      { column: clicks }
+    impressions: { column: impressions }
+
+campaign_residual:
+  enabled: false                   # the reports are at campaign level already
+
+conversions:
+  shape: columns
+  actions:
+    - id: purchase_14d_click
+      name: Purchases, 14 days after a click
+      count: purchases_14d_click
+      value: { column: sales_14d_click }
+    - id: purchase_14d_click_view
+      name: Purchases, 14 days after a click or a view
+      count: purchases_14d_all
+      value: { column: sales_14d_all }
+  # Clicks only: the one window every ad product reports, so the products add up.
+  purchase_default: [purchase_14d_click]
+
+recompute_window_days:
+  stats: 30
+  conversions: 30
+
+pitfalls:
+  - >
+    One campaign report per ad product (sp_, sb_, sd_, st_campaign_report), in the same
+    dataset. A mapping on sp_campaign_report alone misses Brands, Display and TV: 5 % to
+    13 % of the spend on the first project seen.
+  - >
+    Spend is `cost`. The catalog also announces a `spend` column, but the prebuild never
+    requests it: it is not in the table.
+  - >
+    Each account (profile) has one currency, on every row in
+    campaign_budget_currency_code. A project often holds accounts in several currencies:
+    never sum spend across currencies.
+  - >
+    Attribution windows differ by product. Sponsored Products counts purchases after a
+    click only (purchases1d, 7d, 14d, 30d). Brands, Display and TV count 14 days after a
+    click (purchases_clicks, sales_clicks) or after a click or a view (purchases, sales).
+    Only the 14-day click window exists everywhere.
+  - >
+    On the first project seen, sales7d, sales14d and sales30d of Sponsored Products were
+    equal on every row. Check it in the Amazon console before reading anything into a
+    window comparison.
+  - >
+    The account is `_quanti_ad_account` (profile id and region). It is in the table but
+    not in the catalog's field list; the account name is in account_history, keyed on the
+    profile id alone, so it is not mapped.
+
+evidence:
+  - check: grain unique
+    result: date, campaign_id, _quanti_ad_account, _quanti_date — 0 duplicate on the 3 reports, one month
+  - check: spend of the union
+    result: equal to the sum of cost of the 3 reports, per currency, one month
+  - check: one currency per account
+    result: 9 accounts, 4 currencies, never two currencies on one account

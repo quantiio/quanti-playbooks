@@ -30,6 +30,10 @@ Pick:
 | `campaign_stats` | The daily campaign report, when there is one: it feeds the checks and the residual |
 | lookups | History / dimension tables (`*_history`) holding what the report row lacks: parent IDs, names, currency |
 
+Look at every report with spend, not only the first one: some platforms split their spend
+over several reports with the same columns (one per ad product, per format). Reading one
+of them misses the others; a union reads them all (below).
+
 ## 3. Write the sheet
 
 ```json
@@ -89,6 +93,13 @@ Rules, each one learned on real data:
   Declare the purchase-like columns, one per attribution window if there are several.
   `purchase_default` stays `[]`: the user picks at step 4 of create.md. A platform without
   conversion columns: `{"shape": "none"}`.
+- **Several reports, one spend.** When the spend is split over reports of the same
+  level, declare a union and use its name as `stats.table`:
+  `"unions": {"<name>": [{"table": "<report 1>", "columns": {"<common name>": "<its column>"}}, {"table": "<report 2>", "columns": {...}}]}`.
+  Every report maps the same common names (date, IDs, names, currency, metrics,
+  conversion columns); the sheet then reads only those. Each row carries `source_table`,
+  the report it comes from: add it to the grain. The generator reads the reports the
+  dataset has, at least one. A worked example: `connectors/amazon-ads.yaml`.
 - **Residual.** Start with `campaign_residual.enabled: false`; the preview says whether it
   is needed (step 4 below).
 

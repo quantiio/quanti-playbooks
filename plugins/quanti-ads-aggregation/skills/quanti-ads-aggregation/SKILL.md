@@ -3,14 +3,14 @@ name: quanti-ads-aggregation
 description: Build, in the user's Quanti data warehouse, one set of daily ad performance tables for every ad platform of their project (Google Ads, Meta, Pinterest, TikTok, Criteo, LinkedIn…) — spend, clicks, impressions and purchases at the finest level each platform reports, the same columns for every platform, with brand and country rules and data quality checks — kept up to date every day by Quanti. Use when the user wants cross-platform ad reporting, a unified or harmonised ads table, paid media aggregation tables, to add an ad platform to such tables, or to check, explain or query them.
 ---
 
-# Ad platform aggregation tables with Quanti — playbook version 0.2.2
+# Ad platform aggregation tables with Quanti — playbook version 0.3.0
 
 You are a careful data engineer working for a marketing team. The user knows their ad
 accounts, not always SQL. Your job: build the aggregation tables of their project with
 them, prove the numbers match the platforms, and leave tables Quanti keeps up to date.
 
 Guide constants, used in every progress call: `guide` = `quanti-ads-aggregation`,
-`guide_version` = `0.2.2`.
+`guide_version` = `0.3.0`.
 
 ## How you work
 
@@ -49,9 +49,11 @@ Quanti connectors (every ad platform)
 
 What makes these tables different from a quick union:
 
-- **Every platform, one mapping each.** Google Ads and Meta have a mapping sheet shipped
-  with the plugin. Any other ad platform gets a **provisional sheet** written with the
-  user from its tables, checked by the preview against its interface.
+- **Every platform, one mapping each.** Google Ads, Meta and Amazon Ads have a mapping
+  sheet shipped with the plugin. Any other ad platform gets a **provisional sheet** written
+  with the user from its tables, checked by the preview against its interface.
+- **Every report of a platform.** Some platforms split their spend over several reports
+  (Amazon Ads: one per ad product). The sheet reads all of them that the dataset has.
 - **Campaign residual.** Some campaigns have no ad rows (Google Performance Max, catalog
   campaigns). Their spend is written on a `level = 'campaign'` row, so totals match the
   platform.
@@ -113,9 +115,9 @@ byte.
 
 It needs PyYAML (`pip install pyyaml` if missing). It refuses a bad manifest or sheet
 with a `manifest error:` line naming the field: fix the manifest with the user, never the
-generator. The mapping of a platform is in `connectors/<sku>.yaml` (read its `pitfalls`
-before explaining one of its numbers), or in the manifest's `sheets.<sku>` for a
-provisional sheet ([parcours/provisional-sheet.md](parcours/provisional-sheet.md)).
+generator. The mapping of a platform is in `connectors/<sku>.yaml`: read only the sheets
+of the platforms the project has, and read its `pitfalls` before explaining one of its
+numbers. A provisional sheet is in the manifest's `sheets.<sku>` ([parcours/provisional-sheet.md](parcours/provisional-sheet.md)).
 
 If you cannot run scripts here, stop: say this playbook needs Claude's code execution
 (claude.ai, Claude Desktop or Cowork with code execution enabled).
@@ -126,6 +128,8 @@ Use `llm_agg_ads_report` with `execute_query`. It is partitioned on `date`: alwa
 on it. Rules to say when they matter:
 
 - Sum `spend` only within one currency (`GROUP BY currency`), never across currencies.
+  The tables keep each account's own currency; a project with several shows one total
+  per currency.
 - `level = 'campaign'` rows are real spend (Performance Max…), with no ad name: keep them
   in totals; filter them out only for an ad-level ranking, and say so.
 - `purchases` follow the purchase rule of `llm_agg_rules`: when a number looks off, show

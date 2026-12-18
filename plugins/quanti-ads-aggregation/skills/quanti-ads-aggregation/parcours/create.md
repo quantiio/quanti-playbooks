@@ -33,7 +33,7 @@ table: platform, account name, last sync. Ask which to include; by default, all.
 
 Each SKU goes one of two ways:
 
-- **A sheet is shipped** in `connectors/` (`googleads`, `meta`): it is used as is.
+- **A sheet is shipped** in `connectors/` (`googleads`, `meta`, `amazon-ads`): it is used as is.
 - **No sheet**: write a provisional sheet with the user, following
   [provisional-sheet.md](provisional-sheet.md). It also tells how to recognise a connector
   of the family that is not an ad platform (no spend): leave that one out and say why.
@@ -50,6 +50,7 @@ check its tables with `get_table_schema`. The sheet says which tables are needed
 |---|---|---|
 | `googleads` | `ad_stats`, `campaign_stats`, `ad_conv`, `campaign_conv`, `account_history` | — |
 | `meta` | `ad_stats`, `ad_conv`, `ad_conv_actions`, `ad_conv_action_values` | `campaign_stats` (feeds the checks) |
+| `amazon-ads` | At least one of `sp_campaign_report`, `sb_campaign_report`, `sd_campaign_report`, `st_campaign_report` | The others: each one found is read. Ask the user which ad products the account runs (Sponsored Products, Brands, Display, TV): a product they run whose report is missing is spend missing |
 
 A needed table missing: the report is not activated on that connector account.
 `list_connector_reports` gives its name; the user activates it in Quanti and waits for a
@@ -81,6 +82,9 @@ The defaults of the shipped sheets:
 - **Meta**: `omni_purchase`. Identical totals across `purchase`, `omni_purchase`,
   `offsite_conversion.fb_pixel_purchase` are the same purchases counted several times:
   that is expected, the rule keeps one.
+- **Amazon Ads**: `purchase_14d_click`, purchases within 14 days of a click, the only
+  window every ad product reports. `purchase_14d_click_view` adds views (Brands, Display,
+  TV); for Sponsored Products the two are equal.
 - **A provisional sheet** has no default: no action counts until the user picks one.
   Several attribution windows of one sale (post-click, post-click + post-view) are the
   same purchases: keep one window.

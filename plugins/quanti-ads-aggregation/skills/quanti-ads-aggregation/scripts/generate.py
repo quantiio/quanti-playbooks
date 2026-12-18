@@ -235,6 +235,7 @@ def check_sheet(sheet, origin: str) -> dict:
     _check_stats(c, sheet)
     _check_lookups(c, sheet)
     _check_conversions(c, sheet)
+    _check_unions(c, sheet)
     w = sheet.get("recompute_window_days") or {}
     for k in ("stats", "conversions"):
         c.need(type(w.get(k)) is int and 1 <= w[k] <= 400, f"recompute_window_days.{k} must be 1 to 400")
@@ -359,6 +360,68 @@ def _check_actions(c: _Checker, cv: dict) -> None:
     c.need(isinstance(pd, list) and set(pd) <= ids, "conversions.purchase_default must list action ids of the sheet")
 
 
+UNION_PART = "source_table"  # column every part of a union carries: the name of its report
+
+
+def _check_unions(c: _Checker, sheet: dict) -> None:
+    """A union is a report table made of several reports of the same dataset (Amazon Ads:
+    one campaign report per ad product). Each part renames its columns to common names;
+    the sheet then uses the union's name like any table."""
+    unions = sheet.setdefault("unions", {})
+    c.need(isinstance(unions, dict), "unions must be {<name>: [part, ...]}")
+    if not unions:
+        return
+    src = sheet["source"]
+    reserved = {UNION_PART, src["partition_column"], src["dedup_order"]}
+    parts_tables = {p.get("table") for parts in unions.values() if isinstance(parts, list)
+                    for p in parts if isinstance(p, dict)}
+    for name, parts in unions.items():
+        c.name(name, "unions")
+        c.need(name not in reserved and name not in parts_tables,
+               f"unions.{name}: the name of a union cannot be a column or one of its reports")
+        c.need(isinstance(parts, list) and len(parts) >= 2, f"unions.{name} needs two reports or more")
+        common = None
+        for i, p in enumerate(parts):
+            at = f"unions.{name}[{i}]"
+            c.col(p, "table", at)
+            cols = p.get("columns")
+            c.need(isinstance(cols, dict) and cols, f"{at}.columns must be {{common name: column of the report}}")
+            for k, v in cols.items():
+                c.name(k, f"{at}.columns")
+                c.name(v, f"{at}.columns.{k}")
+                c.need(k not in reserved, f"{at}.columns: {k} is added by the generator, do not map it")
+            c.need(common is None or set(cols) == common,
+                   f"{at}.columns must map the same common names as the first report")
+            common = set(cols)
+        _check_union_names(c, sheet, name, common | reserved)
+    used = [sheet["currency"].get("table")] + [lk["table"] for lks in sheet["lookups"].values() for lk in lks]
+    cv = sheet["conversions"]
+    if cv["shape"] == "child_rows":
+        used += [cv["counts"]["table"], cv["values"]["table"]]
+    for t in used:
+        c.need(t not in unions, f"{t} is a union: a union is a report, not a currency, lookup or child table")
+
+
+def _check_union_names(c: _Checker, sheet: dict, name: str, known: set) -> None:
+    """Every column the sheet reads from a union must be one of its common names."""
+    aliases = {a for lk in sheet["lookups"].get(name, []) for a in lk["columns"]}
+    known = known | aliases
+    h, d = sheet["hierarchy"], sheet["source"]["date_column"]
+    reads = {}
+    if sheet["stats"]["table"] == name:
+        reads["stats"] = [d] + _read_cols(h, names=True) + sheet["stats"]["grain"] + [
+            sheet["stats"]["metrics"][k]["column"] for k in ("spend", "clicks", "impressions")]
+        if "table" not in sheet["currency"]:
+            reads["stats"].append(sheet["currency"]["column"])
+    cv = sheet["conversions"]
+    if cv["shape"] == "columns" and cv.get("table", sheet["stats"]["table"]) == name:
+        reads["conversions"] = [d] + _read_cols(h) + cv.get("grain", sheet["stats"]["grain"]) + [
+            col for a in cv["actions"] for col in [a["count"]] + ([a["value"]["column"]] if a.get("value") else [])]
+    for part, cols in reads.items():
+        missing = sorted(set(cols) - known)
+        c.need(not missing, f"{part} reads {', '.join(missing)}, not a common name of union {name}")
+
+
 def canonical(manifest: dict) -> dict:
     """One form per meaning, so a manifest rebuilt from the warehouse gives the same SQL.
 
@@ -452,7 +515,23 @@ def required_tables(sheet: dict) -> list:
     tables += [sheet["currency"]["table"]] if "table" in sheet["currency"] else []
     tables += [sheet["campaign_stats"]["table"]] if sheet["campaign_residual"]["enabled"] else []
     tables += [lk["table"] for lks in sheet["lookups"].values() for lk in lks]
-    return list(dict.fromkeys(tables))
+    # A union is not in the warehouse: its reports are, and at least one of them is enough.
+    unions = sheet.get("unions") or {}
+    return [t for t in dict.fromkeys(tables) if t not in unions]
+
+
+def for_source(sheet: dict, src: dict) -> dict:
+    """The sheet as it applies to one source: each union keeps the reports the dataset has.
+
+    An account rarely runs every ad product (Amazon: Sponsored Products only is common):
+    its missing reports are left out instead of blocking it. Without `tables` (not
+    discovered), every report of the union is read.
+    """
+    unions = sheet.get("unions") or {}
+    if not unions or src.get("tables") is None:
+        return sheet
+    kept = {name: [p for p in parts if p["table"] in src["tables"]] for name, parts in unions.items()}
+    return dict(sheet, unions=kept)
 
 
 def has_campaign_stats(src: dict, sheet: dict) -> bool:
@@ -469,6 +548,9 @@ def _check_tables(src: dict, sheet: dict) -> None:
     if src.get("tables") is None:
         return
     missing = [t for t in required_tables(sheet) if t not in src["tables"]]
+    for name, parts in (sheet.get("unions") or {}).items():
+        if not any(p["table"] in src["tables"] for p in parts):
+            missing.append(" or ".join(p["table"] for p in parts))
     if missing:
         raise ManifestError(f"{src['dataset']}: report(s) {', '.join(missing)} not in the warehouse: "
                             "activate them on the connector first")
@@ -553,6 +635,26 @@ def _src(ds: str, table: str) -> str:
     return f"{ident(ds)}.{ident(table)}"
 
 
+def _table(sheet: dict, ds: str, table: str, where: str) -> str:
+    """A report: the table itself, or, for a union, its reports one under the other.
+
+    Each part reads its own partitions (`where` inside), renames its columns to the common
+    names (sorted: a sheet read back from the warehouse has sorted keys) and says which
+    report it comes from in UNION_PART, which the grain can use.
+    """
+    parts = (sheet.get("unions") or {}).get(table)
+    if not parts:
+        return _src(ds, table)
+    src = sheet["source"]
+    auto = list(dict.fromkeys([src["partition_column"], src["dedup_order"]]))
+    common = sorted(parts[0]["columns"])
+    selects = []
+    for p in parts:
+        cols = [f"{lit(p['table'])} AS {UNION_PART}"] + auto + [f"{p['columns'][k]} AS {k}" for k in common]
+        selects.append(f"  SELECT {', '.join(cols)}\n  FROM {_src(ds, p['table'])} WHERE {where}")
+    return "(\n" + "\n  UNION ALL\n".join(selects) + "\n)"
+
+
 def _from(sheet: dict, ds: str, table: str, where: str) -> str:
     """A source table, with the columns its lookups bring from dimension tables.
 
@@ -562,7 +664,7 @@ def _from(sheet: dict, ds: str, table: str, where: str) -> str:
     """
     lks = sheet["lookups"].get(table)
     if not lks:
-        return _src(ds, table)
+        return _table(sheet, ds, table, where)
     sel, joins, brought = ["b.*"], [], {}
     for i, lk in enumerate(lks):
         a = f"l{i}"
@@ -580,7 +682,7 @@ def _from(sheet: dict, ds: str, table: str, where: str) -> str:
         for alias in aliases:
             sel.append(f"{a}.{alias}")
             brought[alias] = f"{a}.{alias}"
-    return (f"(\n  SELECT {', '.join(sel)}\n  FROM {_src(ds, table)} b\n" + "\n".join(joins)
+    return (f"(\n  SELECT {', '.join(sel)}\n  FROM {_table(sheet, ds, table, where)} b\n" + "\n".join(joins)
             + f"\n  WHERE {where}\n)")
 
 
@@ -1190,7 +1292,7 @@ def procedure(manifest: dict, shipped: dict) -> str:
     parts.append(f"  CREATE OR REPLACE TABLE {T['llm_agg_manifest']} AS\n"
                  f"  {_manifest_rows(sources, sheets, manifest['sheets'])};")
     for s in sources:
-        sheet = sheets[s["connector"]]
+        sheet = for_source(sheets[s["connector"]], s)
         parts.append(stats_block(sheet, s))
         if sheet["conversions"]["shape"] != "none":
             parts.append(conv_block(sheet, s))
@@ -1235,7 +1337,7 @@ def preview(manifest: dict, shipped: dict, start: str, end: str) -> str:
     where = _window(start, end)
     selects = []
     for s in sources:
-        sheet, ds = sheets[s["connector"]], s["dataset"]
+        sheet, ds = for_source(sheets[s["connector"]], s), s["dataset"]
         camp = camp_query(sheet, ds, where) if has_campaign_stats(s, sheet) else \
             "SELECT CAST(NULL AS STRING) AS account_id, CAST(NULL AS STRING) AS campaign_id, CAST(NULL AS NUMERIC) AS spend"
         known, conv = _preview_conv(sheet, ds, where)
@@ -1269,7 +1371,7 @@ def actions(manifest: dict, shipped: dict, start: str, end: str) -> str:
     where = _window(start, end)
     selects = []
     for s in sources:
-        sheet, ds = sheets[s["connector"]], s["dataset"]
+        sheet, ds = for_source(sheets[s["connector"]], s), s["dataset"]
         if sheet["conversions"]["shape"] == "none":
             continue
         _, conv = _preview_conv(sheet, ds, where)
