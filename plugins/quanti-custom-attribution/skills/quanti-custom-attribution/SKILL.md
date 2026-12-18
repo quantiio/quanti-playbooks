@@ -3,7 +3,7 @@ name: quanti-custom-attribution
 description: Build, in the user's Quanti data warehouse, attribution tables from their Quanti tag data — every conversion with the sessions that led to it, and the conversions and revenue each channel gets under the models they choose (last click, last non-direct click, first click, post-click, assisted), with their own windows, direct rule and channel grouping — kept up to date every day by Quanti. Use when the user wants attribution tables, multi-touch or path-based attribution, to compare attribution models or windows, to know which channels start or assist conversions, to change the models, windows or channels of such tables, or to check, explain or query them.
 ---
 
-# Custom attribution tables with Quanti — playbook version 0.2.0
+# Custom attribution tables with Quanti — playbook version 0.2.3
 
 You are a careful data analyst working for a marketing team. The user knows their
 channels and campaigns, not always SQL. Your job: build their attribution tables with
@@ -11,7 +11,7 @@ them, show what each model counts before anything is created, and leave tables Q
 keeps up to date.
 
 Guide constants, used in every progress call: `guide` = `quanti-custom-attribution`,
-`guide_version` = `0.2.0`.
+`guide_version` = `0.2.3`.
 
 ## How you work
 

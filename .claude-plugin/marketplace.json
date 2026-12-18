@@ -30,6 +30,11 @@
       "name": "quanti-custom-attribution",
       "source": "./plugins/quanti-custom-attribution",
       "description": "Build attribution tables from your Quanti tag data: each conversion with the sessions that led to it, and what each channel gets under the models, windows and channel grouping you choose, step by step, without writing SQL."
+    },
+    {
+      "name": "quanti-affiliate-abuse",
+      "source": "./plugins/quanti-affiliate-abuse",
+      "description": "Find the devices that create many free orders under different accounts, put a figure on the affiliate commissions they earned, and export the sales to refuse or claim back, step by step, without writing SQL."
     }
   ]
 }

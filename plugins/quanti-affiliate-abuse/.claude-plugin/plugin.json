@@ -1,0 +1,8 @@
+{
+  "name": "quanti-affiliate-abuse",
+  "displayName": "Quanti — affiliate commission audit",
+  "version": "0.1.0",
+  "description": "Claude guides you step by step to find the devices that create many free orders under different customer accounts, matches them with your affiliate network's commissions (Kwanko), puts a figure on what was approved and is still pending, and exports the sales to refuse or claim back. No SQL needed.",
+  "author": { "name": "Quanti", "url": "https://www.quanti.io" },
+  "license": "MIT"
+}
