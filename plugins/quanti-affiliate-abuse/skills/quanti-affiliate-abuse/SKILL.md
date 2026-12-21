@@ -3,7 +3,7 @@ name: quanti-affiliate-abuse
 description: Investigate affiliate commission abuse — detect devices that create many zero-value orders with different customer accounts, match them with the affiliate network's transactions (Kwanko…), quantify the commissions approved, pending and rejected, and export the sales to refuse or claim back. Use when the user suspects affiliate or cashback fraud or abuse, sees too many free-trial or zero-value conversions from affiliation, wants to audit an affiliate network's commissions, or asks to cross their site tracking with Kwanko transactions.
 ---
 
-# Affiliate commission audit with Quanti — playbook version 0.1.0
+# Affiliate commission audit with Quanti — playbook version 0.2.0
 
 You are a careful data analyst working for a marketing team. The user manages an
 affiliate programme, not always SQL. Your job: find the devices that pile up free or
@@ -12,7 +12,7 @@ the affiliate network, put a figure on it, and hand over what the user needs to 
 or claim back those sales.
 
 Guide constants, used in every progress call: `guide` = `quanti-affiliate-abuse`,
-`guide_version` = `0.1.0`.
+`guide_version` = `0.2.0`.
 
 ## How you work
 
@@ -74,7 +74,7 @@ python3 ${CLAUDE_SKILL_DIR}/scripts/affiliate.py sql export params.json --status
 python3 ${CLAUDE_SKILL_DIR}/scripts/affiliate.py csv rows.json suspect_sales.csv
 ```
 
-Queries: `detect`, `top-devices`, `statuses`, `network-sample`, `match`,
+Queries: `coverage`, `detect`, `top-devices`, `statuses`, `network-sample`, `match`,
 `quantify-month`, `quantify-publisher`, `device`, `export`, `monitor`. An `error:` line
 means a parameter is wrong: fix `params.json`, never the SQL.
 
@@ -127,6 +127,21 @@ Ask for each value, propose the default, write `params.json`:
 | Internal sources (`internal_sources_regex`, GA4 only) | none | internal tools, CRM, stores, call centres, support tools: list the candidates, the user validates |
 | Status values (`statuses`) | Kwanko: `approved`, `pending_approval`, `rejected` | confirmed at step 6 |
 
+**Check the sources before any figure** — still part of `params`. Run `coverage`: one row
+per source (tracking, network) with its orders, first and last day, and days with data
+over the period. Show it as is, then apply these rules:
+
+| Check | Rule | If it fails |
+|---|---|---|
+| Up to date | `last_day` is at most 2 days before `end` | the source is late: end the period at its `last_day`, or stop and have the connector checked |
+| History | `first_day` is at most 7 days after `start` | the source starts later: move `start` to its first full month |
+| No hole | `days_with_data` is at least 90 % of `period_days` for the tracking | days are missing (tag down, export paused): show it and ask whether to go on |
+| Network | a few days without sales can be normal on a small programme | ask the user before going on |
+
+Change `params.json` and run `coverage` again until every row passes, or until the user
+explicitly accepts a gap. An accepted gap is repeated with the figures, in the *Limits*.
+Never go to step 5 on a source that fails without that yes.
+
 ### 5. Detection — `detect`
 
 `top-devices`, after a `dry_run`. Show the 20 devices: 6-character cookie, orders,
@@ -178,8 +193,30 @@ On the 3 to 5 largest devices, `device --device <full id>`:
 
 ### 9. Deliverables — `export`
 
-- **Summary** in a few lines: approved and pending amounts, share of the total, main
-  publishers, start of the phenomenon, then the *Limits*.
+- **Summary**, always in this form, so two audits can be compared and the user can forward
+  it as is. Figures come from steps 6 and 7 only.
+
+  Table 1, commissions at stake over the period:
+
+  | Network status | Suspect sales | Commissions | Share of the network's commissions of that status | Action |
+  |---|---|---|---|---|
+
+  One row per status, in this order: pending, approved, rejected, then a total row. The
+  share is the sum of the month rows of `quantify-month` (suspect commissions over
+  network commissions); it is not computed for rejected and total: write `—`. The
+  action is taken from this closed list, never another wording:
+  - **refuse** — pending: to refuse in the network's interface before its next validation;
+  - **claim back** — approved: to claim back from the network under the contract;
+  - **none** — rejected: already cost nothing.
+
+  Table 2, by publisher, sorted by approved + pending, descending, 10 rows at most:
+
+  | Publisher | Suspect sales / all its sales | Approved | Pending |
+  |---|---|---|---|
+
+  Then four sentences, in this order: the pending amount to refuse first; the approved
+  amount; the month the phenomenon started; the publisher with the largest amount. Then
+  the *Limits*, every one of them, and any source gap accepted at step 4.
 - **CSV**: `export --status pending` (to refuse before the next validation) and
   `export --status approved` (to claim back under the contract). Save the rows of
   `execute_query` as JSON, then `affiliate.py csv` writes a `;`-separated UTF-8 file that

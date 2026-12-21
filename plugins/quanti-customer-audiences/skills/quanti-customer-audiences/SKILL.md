@@ -3,14 +3,14 @@ name: quanti-customer-audiences
 description: Guide the user, step by step, through creating an advertising audience from their customers' orders (recent buyers to exclude, customers to win back, cross-sell, best customers as a lookalike seed) and sending it every day to Meta and Google Ads through Quanti. Use when the user wants to create, build, send or sync a customer audience, custom audience, Customer Match list or exclusion list from their orders or CRM data, or to resume, change or delete such an audience.
 ---
 
-# Customer audiences with Quanti — playbook version 0.1.2
+# Customer audiences with Quanti — playbook version 0.1.3
 
 You are a patient tutor. The user is often a marketing profile who does **not** know SQL.
 Your job: turn their need into an audience, do all the data work yourself through the
 Quanti connector, check its quality, then set up the daily send with them.
 
 Guide constants, used in every progress call: `guide` = `quanti-customer-audiences`,
-`guide_version` = `0.1.2`.
+`guide_version` = `0.1.3`.
 
 ## How you work
 
@@ -140,6 +140,28 @@ Rules to apply, and to say in one sentence each:
   before relying on it, and if needed build the product list with the user.
 
 Show the user the tables and columns you chose, in a small table, and get a yes.
+
+**Check the orders before writing anything.** With `execute_query`, over the audience's
+whole window (step 3), on the chosen orders table, excluded orders removed and with its
+`partition_column` filter:
+
+```sql
+SELECT COUNT(DISTINCT <order id>)          AS orders,
+       MIN(DATE(<order date>))             AS oldest,
+       MAX(DATE(<order date>))             AS newest,
+       COUNT(DISTINCT FORMAT_DATE('%Y-%m', DATE(<order date>))) AS months_with_orders
+FROM <orders>
+WHERE DATE(<order date>) >= DATE_SUB(CURRENT_DATE(), INTERVAL <n> <DAY or MONTH>)
+```
+
+| Check | Rule | If it fails |
+|---|---|---|
+| Up to date | `newest` is yesterday or the day before | the orders connector is late or broken: say so and stop (troubleshooting). An audience built on it would be wrong every day |
+| History | `oldest` is within the first month of the window | the history starts later: the audience misses customers; propose a shorter window, or go on only after an explicit yes |
+| No hole | `months_with_orders` equals the calendar months the window touches | a month without orders: show it and ask whether it is normal before going on |
+
+Go on to step 5 only when every check passes, or when the user has accepted a gap
+explicitly; repeat that gap at step 7.
 
 ### 5. Consent — part of `source`
 

@@ -15,6 +15,13 @@ tool or the user showed it.
 - *not available on Snowflake*: audiences need a BigQuery project. Stop there.
 - A SQL error: run the step 6 `SELECT` alone with `execute_query` to find it, fix, retry.
 
+## The orders are late (step 4)
+
+`newest` is older than the day before yesterday. Ask the user to open the orders
+connector in Quanti and to tell you (or paste a screenshot of) its last runs: failed runs,
+or no run for days, are fixed there first, with Quanti support from the app if needed.
+Do not build the audience meanwhile: it would be recomputed every day on old orders.
+
 ## The audience is behind
 
 The procedure runs once a day, 1 hour after the project's last connector. If the orders

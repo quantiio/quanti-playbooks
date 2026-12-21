@@ -4,7 +4,7 @@
     python3 affiliate.py sql <query> params.json [--device ID] [--status pending|approved|all]
     python3 affiliate.py csv rows.json out.csv
 
-Queries: detect, top-devices, statuses, network-sample, match, quantify-month,
+Queries: coverage, detect, top-devices, statuses, network-sample, match, quantify-month,
 quantify-publisher, device, export, monitor.
 
 params.json (built with the user at the `params` step):
@@ -116,6 +116,18 @@ def _key(expr, p):
     return f"CAST({expr} AS STRING)"
 
 
+def _tag_period(start, end):
+    """Fixed period on raw_hits, on its TIMESTAMP partition column, end day included."""
+    nxt = (end + dt.timedelta(days=1)).isoformat()
+    return f"datetime >= TIMESTAMP({_q(start.isoformat())}) AND datetime < TIMESTAMP({_q(nxt)})"
+
+
+def _ga4_suffix(start, end):
+    """Fixed period on the daily tables of the GA4 export."""
+    return (f"_TABLE_SUFFIX BETWEEN {_q(start.strftime('%Y%m%d'))} "
+            f"AND {_q(end.strftime('%Y%m%d'))}")
+
+
 # #region detect_body
 def detect_body(p, start=None, end=None, rolling_days=None):
     """SELECT returning one row per suspect order: order_ref, device, user_id, ts, d, val, src, ua.
@@ -128,8 +140,7 @@ def detect_body(p, start=None, end=None, rolling_days=None):
         if rolling_days:
             period = f"datetime >= TIMESTAMP(DATE_SUB(CURRENT_DATE(), INTERVAL {rolling_days} DAY))"
         else:
-            nxt = (end + dt.timedelta(days=1)).isoformat()
-            period = f"datetime >= TIMESTAMP({_q(start.isoformat())}) AND datetime < TIMESTAMP({_q(nxt)})"
+            period = _tag_period(start, end)
         return f"""WITH conv AS (
   SELECT visitor_id, user_id, conversion_id, datetime, user_agent,
     IFNULL(SAFE_CAST(conversion_value AS FLOAT64), 0) AS val
@@ -156,8 +167,7 @@ GROUP BY c.conversion_id"""
         suffix = (f"_TABLE_SUFFIX >= FORMAT_DATE('%Y%m%d', DATE_SUB(CURRENT_DATE(), "
                   f"INTERVAL {rolling_days} DAY))")
     else:
-        suffix = (f"_TABLE_SUFFIX BETWEEN {_q(start.strftime('%Y%m%d'))} "
-                  f"AND {_q(end.strftime('%Y%m%d'))}")
+        suffix = _ga4_suffix(start, end)
     sources = ", ".join(_q(s) for s in p["affiliate_sources"])
     internal = ""
     if p["internal_sources_regex"]:
@@ -252,6 +262,37 @@ FROM s
 GROUP BY device
 ORDER BY orders DESC
 LIMIT 20"""
+
+
+def q_coverage(p, **_):
+    """One row per source over the period: is the data there, up to which day, with holes?
+    Read before any figure: a source late or with missing days makes every amount wrong."""
+    start, end = _q(p["start"].isoformat()), _q(p["end"].isoformat())
+    period_days = (p["end"] - p["start"]).days + 1
+    if p["source"] == "tag":
+        tracking = f"""  SELECT DATE(datetime) AS d, conversion_id AS order_ref
+  FROM {p['tracking_dataset']}.raw_hits
+  WHERE conversion_id IS NOT NULL AND conversion_id NOT IN ('', 'undefined')
+    AND {_tag_period(p['start'], p['end'])}"""
+    else:
+        tracking = f"""  SELECT DATE(TIMESTAMP_MICROS(event_timestamp)) AS d, ecommerce.transaction_id AS order_ref
+  FROM `{p['tracking_dataset']}.events_*`
+  WHERE {_ga4_suffix(p['start'], p['end'])}
+    AND event_name = 'purchase' AND ecommerce.transaction_id IS NOT NULL"""
+    ctes = [f"tracking AS (\n{tracking}\n)"]
+    selects = [f"""SELECT 'tracking' AS source, COUNT(DISTINCT order_ref) AS orders,
+  MIN(d) AS first_day, MAX(d) AS last_day, COUNT(DISTINCT d) AS days_with_data,
+  {period_days} AS period_days
+FROM tracking"""]
+    if p.get("affiliate_dataset"):
+        ctes.append(f"""network AS (
+  SELECT DATE(completed_at) AS d, CAST(order_id AS STRING) AS order_ref
+  FROM {p['affiliate_dataset']}.transactions
+  WHERE _quanti_date >= {_since(p)}
+    AND DATE(completed_at) BETWEEN {start} AND {end}
+)""")
+        selects.append(selects[0].replace("'tracking'", "'network'").replace("FROM tracking", "FROM network"))
+    return "WITH " + ",\n".join(ctes) + "\n" + "\nUNION ALL\n".join(selects) + "\nORDER BY source DESC"
 
 
 def q_statuses(p, **_):
@@ -400,7 +441,7 @@ END"""
 
 
 QUERIES = {
-    "detect": q_detect, "top-devices": q_top_devices, "statuses": q_statuses,
+    "coverage": q_coverage, "detect": q_detect, "top-devices": q_top_devices, "statuses": q_statuses,
     "network-sample": q_network_sample, "match": q_match, "quantify-month": q_quantify_month,
     "quantify-publisher": q_quantify_publisher, "device": q_device, "export": q_export,
     "monitor": q_monitor,
