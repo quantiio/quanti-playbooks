@@ -1,0 +1,8 @@
+{
+  "name": "quanti-order-reconciliation",
+  "displayName": "Quanti — orders seen by GA4",
+  "version": "0.1.0",
+  "description": "Claude compares, order by order, your Shopify, PrestaShop or own orders with the transactions GA4 measured: the share of orders GA4 saw each day, the days that broke, what the missed orders have in common, then offers a daily check. Read only, no SQL needed.",
+  "author": { "name": "Quanti", "url": "https://www.quanti.io" },
+  "license": "MIT"
+}

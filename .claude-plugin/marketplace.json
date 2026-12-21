@@ -27,6 +27,11 @@
       "description": "Get the same performance report every week or month: ad spend next to GA4 sessions and revenue, grouped into your own channels, each against the period before and last year, step by step, without writing SQL."
     },
     {
+      "name": "quanti-order-reconciliation",
+      "source": "./plugins/quanti-order-reconciliation",
+      "description": "Check your Shopify, PrestaShop or own orders one by one against GA4: the share GA4 saw each day, the days that broke, what the missed orders have in common. Read only, step by step, without writing SQL."
+    },
+    {
       "name": "quanti-sgtm-client-to-server",
       "source": "./plugins/quanti-sgtm-client-to-server",
       "description": "Move a site from Google Tag Manager in the browser to server-side tagging with Quanti, step by step."

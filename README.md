@@ -2,7 +2,7 @@
 
 Claude plugins that run marketing data work with you, step by step, in claude.ai, Claude
 Desktop and Cowork: server-side Google Tag Manager, ad platform reporting, weekly
-performance reports by channel, attribution, customer audiences for Meta and Google Ads,
+performance reports by channel, orders seen by GA4, attribution, customer audiences for Meta and Google Ads,
 affiliate commission audits. Each playbook
 works on your own data warehouse through the QUANTI: connector, shows you what it will do
 before doing it, and leaves a result that QUANTI: keeps up to date every day.
@@ -21,6 +21,7 @@ You do not need to know SQL.
 | [`quanti-sgtm-server-to-server`](plugins/quanti-sgtm-server-to-server) | Your existing server-side Google Tag Manager moved to a server hosted by QUANTI:, on the same address or a new one. Your server container is copied as is, your current host stays in place until the end. | Tag Manager access to the web and server containers, someone who can edit your DNS, a server-side tagging seat |
 | [`quanti-ads-aggregation`](plugins/quanti-ads-aggregation) | One set of daily tables for all your ad platforms: spend, clicks, impressions and purchases in the same columns, with brand and country rules and daily quality checks. | BigQuery, ad platform connectors |
 | [`quanti-weekly-report`](plugins/quanti-weekly-report) | The same report every week or month: ad spend next to GA4 sessions and revenue, by channel, against the period before and last year, with ROAS and a trend. Early access. | BigQuery, the ad tables of `quanti-ads-aggregation`, the GA4 connector |
+| [`quanti-order-reconciliation`](plugins/quanti-order-reconciliation) | Your back-office orders checked one by one against GA4: the share GA4 saw each day, the days that broke, what the missed orders have in common. Read only, with an optional daily check. | BigQuery, a GA4 report with the transaction id, your orders (Shopify, PrestaShop or your own table) |
 | [`quanti-custom-attribution`](plugins/quanti-custom-attribution) | Attribution tables from your own tag data: last click, last non-direct click, first click, post-click and assisted, with your windows and channel grouping. Early access. | BigQuery, the QUANTI: tag |
 | [`quanti-customer-audiences`](plugins/quanti-customer-audiences) | Audiences built from your customers' orders (recent buyers to exclude, customers to win back, a lookalike seed), sent every day to Meta and Google Ads. | BigQuery, your orders with the customer email, one Activate unit per audience and platform |
 | [`quanti-affiliate-abuse`](plugins/quanti-affiliate-abuse) | An audit of affiliate commissions paid on suspect free orders, with what can still be refused and a CSV export for your network. | BigQuery, the QUANTI: tag or the GA4 export, Kwanko transactions |
