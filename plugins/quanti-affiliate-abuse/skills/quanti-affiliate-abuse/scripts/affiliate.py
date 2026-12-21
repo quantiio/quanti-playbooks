@@ -12,6 +12,7 @@ params.json (built with the user at the `params` step):
     {
       "source": "tag" | "ga4",
       "tracking_dataset": "tag_web",              # or analytics_<property_id>
+      "tag_time_type": "DATETIME",                # tag only, required: type of raw_hits.datetime
       "affiliate_dataset": "prod_kwanko",         # table `transactions`; null = detection only
       "start": "2026-01-01", "end": "2026-11-30",
       "max_value": 0, "min_orders": 3,
@@ -71,6 +72,10 @@ def load_params(raw):
         raise ParamError("max_value, min_orders and min_user_ids must be numbers") from None
     if p["min_orders"] < 2 or (p["min_user_ids"] is not None and p["min_user_ids"] < 2):
         raise ParamError("min_orders and min_user_ids must be 2 or more")
+    if p["source"] == "tag":
+        if p.get("tag_time_type") not in ("TIMESTAMP", "DATETIME"):
+            raise ParamError("tag_time_type must be 'TIMESTAMP' or 'DATETIME': read the type of "
+                             "raw_hits.datetime with get_table_schema, never assume it")
     if p["source"] == "ga4":
         sources = p.get("affiliate_sources") or []
         if not sources:
@@ -116,10 +121,13 @@ def _key(expr, p):
     return f"CAST({expr} AS STRING)"
 
 
-def _tag_period(start, end):
-    """Fixed period on raw_hits, on its TIMESTAMP partition column, end day included."""
+def _tag_period(p, start, end):
+    """Fixed period on raw_hits, end day included. The bounds have the type of the column
+    (TIMESTAMP or DATETIME, it varies by project): BigQuery refuses to compare the two, and
+    a function around the column would lose the partition pruning."""
+    t = p["tag_time_type"]
     nxt = (end + dt.timedelta(days=1)).isoformat()
-    return f"datetime >= TIMESTAMP({_q(start.isoformat())}) AND datetime < TIMESTAMP({_q(nxt)})"
+    return f"datetime >= {t}({_q(start.isoformat())}) AND datetime < {t}({_q(nxt)})"
 
 
 def _ga4_suffix(start, end):
@@ -138,9 +146,10 @@ def detect_body(p, start=None, end=None, rolling_days=None):
         user_rule = f"\n     AND COUNT(DISTINCT user_id) >= {p['min_user_ids']}"
     if p["source"] == "tag":
         if rolling_days:
-            period = f"datetime >= TIMESTAMP(DATE_SUB(CURRENT_DATE(), INTERVAL {rolling_days} DAY))"
+            period = (f"datetime >= {p['tag_time_type']}(DATE_SUB(CURRENT_DATE(), "
+                      f"INTERVAL {rolling_days} DAY))")
         else:
-            period = _tag_period(start, end)
+            period = _tag_period(p, start, end)
         return f"""WITH conv AS (
   SELECT visitor_id, user_id, conversion_id, datetime, user_agent,
     IFNULL(SAFE_CAST(conversion_value AS FLOAT64), 0) AS val
@@ -273,7 +282,7 @@ def q_coverage(p, **_):
         tracking = f"""  SELECT DATE(datetime) AS d, conversion_id AS order_ref
   FROM {p['tracking_dataset']}.raw_hits
   WHERE conversion_id IS NOT NULL AND conversion_id NOT IN ('', 'undefined')
-    AND {_tag_period(p['start'], p['end'])}"""
+    AND {_tag_period(p, p['start'], p['end'])}"""
     else:
         tracking = f"""  SELECT DATE(TIMESTAMP_MICROS(event_timestamp)) AS d, ecommerce.transaction_id AS order_ref
   FROM `{p['tracking_dataset']}.events_*`

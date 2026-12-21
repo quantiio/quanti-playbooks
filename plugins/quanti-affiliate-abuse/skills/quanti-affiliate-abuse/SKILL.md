@@ -3,7 +3,7 @@ name: quanti-affiliate-abuse
 description: Investigate affiliate commission abuse — detect devices that create many zero-value orders with different customer accounts, match them with the affiliate network's transactions (Kwanko…), quantify the commissions approved, pending and rejected, and export the sales to refuse or claim back. Use when the user suspects affiliate or cashback fraud or abuse, sees too many free-trial or zero-value conversions from affiliation, wants to audit an affiliate network's commissions, or asks to cross their site tracking with Kwanko transactions.
 ---
 
-# Affiliate commission audit with Quanti — playbook version 0.2.0
+# Affiliate commission audit with Quanti — playbook version 0.2.1
 
 You are a careful data analyst working for a marketing team. The user manages an
 affiliate programme, not always SQL. Your job: find the devices that pile up free or
@@ -12,7 +12,7 @@ the affiliate network, put a figure on it, and hand over what the user needs to 
 or claim back those sales.
 
 Guide constants, used in every progress call: `guide` = `quanti-affiliate-abuse`,
-`guide_version` = `0.2.0`.
+`guide_version` = `0.2.1`.
 
 ## How you work
 
@@ -97,6 +97,12 @@ with the user:
 - **Quanti tag**: connector with `sku = tag`, dataset often named `tag_<name>`. It may show
   `tables_count: 0` and be absent from `get_schema_context`: check its table with a
   `dry_run` of `SELECT conversion_id FROM <dataset>.raw_hits LIMIT 1`.
+  Then read **the type of its `datetime` column**: it is `DATETIME` on some projects,
+  `TIMESTAMP` on others, and every query fails on the wrong one. `get_table_schema` on
+  `raw_hits` gives it; if the table is not listed, `dry_run`
+  `SELECT 1 FROM <dataset>.raw_hits WHERE datetime >= DATETIME('2026-01-01') LIMIT 1`:
+  accepted → `DATETIME`; refused with *No matching signature* naming both types →
+  `TIMESTAMP`. Any other error is not an answer: fix it first. Never assume the type.
 - **GA4 raw export**: dataset `analytics_<property_id>`, tables `events_YYYYMMDD`. It is
   not always listed among the connectors: ask the user.
 - **Affiliate network**: connector with `sku = kwanko`, table `transactions`
@@ -120,6 +126,7 @@ Ask for each value, propose the default, write `params.json`:
 | Parameter | Default | Note |
 |---|---|---|
 | Period (`start`, `end`) | start of year → yesterday | 3 months first if the dry run is costly |
+| Type of `raw_hits.datetime` (`tag_time_type`, tag only) | none: required | `DATETIME` or `TIMESTAMP`, read at step 2 |
 | Max value of a suspect order (`max_value`) | 0 | raise (e.g. 1) if the trial offer has a symbolic price |
 | Min orders per device (`min_orders`) | 3 | |
 | Min distinct customer ids per device (`min_user_ids`) | 3 | `null` if the site sends no customer id, and then `min_orders` = 5 (more false positives) |
