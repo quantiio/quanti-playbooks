@@ -22,6 +22,11 @@
       "description": "Build one daily table of ad performance for every ad platform of your project (Google Ads, Meta, Pinterest, TikTok, Criteo...), the same columns for each, with data quality checks, step by step, without writing SQL."
     },
     {
+      "name": "quanti-weekly-report",
+      "source": "./plugins/quanti-weekly-report",
+      "description": "Get the same performance report every week or month: ad spend next to GA4 sessions and revenue, grouped into your own channels, each against the period before and last year, step by step, without writing SQL."
+    },
+    {
       "name": "quanti-sgtm-client-to-server",
       "source": "./plugins/quanti-sgtm-client-to-server",
       "description": "Move a site from Google Tag Manager in the browser to server-side tagging with Quanti, step by step."

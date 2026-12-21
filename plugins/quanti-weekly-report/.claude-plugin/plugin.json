@@ -1,0 +1,8 @@
+{
+  "name": "quanti-weekly-report",
+  "displayName": "Quanti — weekly performance report",
+  "version": "0.1.0",
+  "description": "Claude guides you step by step to group your ad campaigns and GA4 traffic into channels, builds a table of spend, sessions and GA4 revenue by channel that Quanti updates every day, then gives you the same report every week or month: each channel against the period before and last year, ROAS and a trend. No SQL needed.",
+  "author": { "name": "Quanti", "url": "https://www.quanti.io" },
+  "license": "MIT"
+}
