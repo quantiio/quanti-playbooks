@@ -11,7 +11,7 @@ You do not need to know SQL.
 
 [What is QUANTI:](https://www.quanti.io/?utm_source=github&utm_medium=readme&utm_campaign=quanti-playbooks)
 · [Pricing](https://www.quanti.io/pricing?utm_source=github&utm_medium=readme&utm_campaign=quanti-playbooks)
-· [Documentation](https://docs.quanti.io/?utm_source=github&utm_medium=readme&utm_campaign=quanti-playbooks)
+· [Documentation](https://www.quanti.io/learn/?utm_source=github&utm_medium=readme&utm_campaign=quanti-playbooks)
 
 ## The playbooks
 
